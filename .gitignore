@@ -1,4 +1,4 @@
-
+﻿
 
 
 /install sharp common.ps1
@@ -6,7 +6,8 @@
 /.vs/
 
 */bin/
-*/obj/
+*/obj/*
+!*/obj/Generated/
 
 *.csproj.user
 **/Properties/launchSettings.json

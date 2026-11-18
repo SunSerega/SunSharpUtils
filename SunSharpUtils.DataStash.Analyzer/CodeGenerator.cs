@@ -409,6 +409,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                     });
                                     gen += $"public required {method.Name}Handler On{method.Name} {{ get; init; }}";
                                 }
+                                gen += $"";
                             });
                             gen.AddLine(gen =>
                             {
