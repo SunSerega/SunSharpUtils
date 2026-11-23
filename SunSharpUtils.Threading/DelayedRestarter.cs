@@ -8,9 +8,10 @@ using SunSharpUtils.Ext.Linq;
 namespace SunSharpUtils.Threading;
 
 /// <summary>
-/// This class is used to restart updates to multiple targets on a delay    <br/>
-/// Works similarly to Timer, but doesn't hold reference to any target,     <br/>
-/// and uses common thread for all targets                                  <br/>
+/// This class is used to restart updates to multiple targets on a delay
+/// <para/>
+/// Works similarly to Timer, but doesn't hold reference to any target,
+/// and uses common thread for all targets
 /// </summary>
 public sealed class DelayedRestarter<TKey>
     where TKey : notnull
@@ -108,16 +109,33 @@ public sealed class DelayedRestarter<TKey>
     };
     /// <summary>
     /// </summary>
-    /// <param name="update">An action to run when delay expires</param>
-    /// <param name="on_fall_behind">An action to run when FallBehindMeasure restarts for the key get stacked in wait</param>
-    /// <param name="description">Used for thread name</param>
-    /// <param name="is_background">If false, the app can't be shut down in the middle of executing update</param>
-    public DelayedRestarter(Action<TKey> update, Action<TKey> on_fall_behind, String description, Boolean is_background)
+    public readonly struct Config
     {
-        var thr = new Thread(MakeThreadStart(is_background, update, on_fall_behind, this.ev, this.l_restartables, this.restartables))
+        /// <summary>
+        /// An action to run when delay expires
+        /// </summary>
+        public required Action<TKey> Update { get; init; }
+        /// <summary>
+        /// An action to run when <see cref="FallBehindMeasure"/> restarts for the key get stacked in wait
+        /// </summary>
+        public required Action<TKey> OnFallBehind { get; init; }
+        /// <summary>
+        /// Used for thread name
+        /// </summary>
+        public required String Description { get; init; }
+        /// <summary>
+        /// If false, the app can't be shut down in the middle of executing update
+        /// </summary>
+        public required Boolean IsBackground { get; init; }
+    }
+    /// <summary>
+    /// </summary>
+    public DelayedRestarter(Config config)
+    {
+        var thr = new Thread(MakeThreadStart(config.IsBackground, config.Update, config.OnFallBehind, this.ev, this.l_restartables, this.restartables))
         {
             IsBackground = true,
-            Name = $"{ClassName}: {description}",
+            Name = $"{ClassName}: {config.Description}",
         };
         thr.SetApartmentState(ApartmentState.STA);
         thr.Start();

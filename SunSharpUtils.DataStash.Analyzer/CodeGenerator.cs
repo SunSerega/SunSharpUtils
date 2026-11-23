@@ -290,7 +290,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                 context,
                                 id: "DS_RPC009",
                                 title: "Invalid return type for RPC method",
-                                messageFormat: "RPC method '{0}' has {1} attibute but does not have a streamed parameter",
+                                messageFormat: "RPC method '{0}' has {1} attribute but does not have a streamed parameter",
                                 DiagnosticSeverity.Error,
                                 args: [method.Name, nameof(RpcApiDeferredAttribute)]
                             );
@@ -345,6 +345,20 @@ internal class CodeGenerator : IIncrementalGenerator
                         var is_static = containing_type.IsStatic;
                         var static_str = is_static ? "static " : "";
                         var this_str = is_static ? "" : "this.";
+                        foreach (var (method, _) in g)
+                        {
+                            if (method.IsStatic == is_static)
+                                continue;
+                            method.ReportOnAllDeclaringSyntax(
+                                context,
+                                id: "DS_RPC009",
+                                title: "Invalid RPC method",
+                                messageFormat: $"RPC method '{method.Name}' should be {(is_static ? "static" : "non-static")}, matching the containing type {containing_type.Name}",
+                                DiagnosticSeverity.Error,
+                                args: []
+                            );
+                        }
+
                         gen += $"{containing_type.DeclaredAccessibility.ConvertToGenStr()} {static_str}partial class {containing_type.Name}";
                         gen.AddBlock(gen =>
                         {

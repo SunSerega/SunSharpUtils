@@ -22,12 +22,17 @@ public readonly struct DelayedUpdateSpec
 
     /// <summary>
     /// </summary>
+    public static DelayedUpdateSpec At(DateTime earliest_time, DateTime? urgent_time) =>
+        new(earliest_time, urgent_time ?? DateTime.MaxValue);
+
+    /// <summary>
+    /// </summary>
     public static DelayedUpdateSpec FromDelay(TimeSpan earliest_delay, TimeSpan? urgent_delay)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(urgent_delay??TimeSpan.MaxValue, earliest_delay);
         ArgumentOutOfRangeException.ThrowIfLessThan(earliest_delay, TimeSpan.Zero);
         var now = DateTime.Now;
-        return new(now + earliest_delay, now + urgent_delay ?? DateTime.MaxValue);
+        return At(now + earliest_delay, now + urgent_delay);
     }
 
     /// <summary>
