@@ -27,8 +27,37 @@ public sealed class SettingsLoadUserAbortedException() : Exception() { }
 
 /// <summary>
 /// </summary>
-public abstract class SettingsContainerBase
+public abstract class SettingsContainer
 {
+
+    /// <summary>
+    /// Contains delegates for handling different requests for user input
+    /// <para/>
+    /// Can set individual delegates or a new instace of <see cref="UserInterractionConfigState"/>, which requires all delegates to be set
+    /// </summary>
+    public static UserInterractionConfigState UserInterractionConfig { get; set; } = new()
+    {
+        AskIgnoreMalformedValue = q => Prompt.AskYesNo("Settings format issue", $"{q}\n\nIgnore?"),
+        AskLoadBackupWhenNoOrg = q => Prompt.AskYesNo("Settings inconsistency", $"{q}\n\nSimply load backup?"),
+        AskLoadOptions = (q, p_main, p_backup, p_abort) => Prompt.AskAny("Settings inconsistency", q, [p_main, p_backup, p_abort]),
+    };
+    /// <summary>
+    /// </summary>
+    public struct UserInterractionConfigState
+    {
+        /// <summary>
+        /// Invoked when settings value cannot be parsed
+        /// </summary>
+        public required Func<String, Boolean> AskIgnoreMalformedValue { get; set; }
+        /// <summary>
+        /// Invoked when only settings backup file exists, by original is missing
+        /// </summary>
+        public required Func<String, Boolean> AskLoadBackupWhenNoOrg { get; set; }
+        /// <summary>
+        /// Invoked for each setting when it has different value in the original and backup files
+        /// </summary>
+        public required Func<String, String, String, String, String?> AskLoadOptions { get; set; }
+    }
 
 }
 
@@ -38,7 +67,7 @@ public abstract class SettingsContainerBase
 /// </summary>
 /// <typeparam name="TSelf"></typeparam>
 /// <typeparam name="TData"></typeparam>
-public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
+public abstract class SettingsContainer<TSelf, TData> : SettingsContainer
     where TSelf : SettingsContainer<TSelf, TData>
     where TData : struct
 {
@@ -165,7 +194,7 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
                 if (key.EndsWith('!'))
                 {
                     if (value != "")
-                        if (!Prompt.AskYesNo("Settings format issue", $"{file_path}\n\nIncremental deletion must have empty value:\n{line}\n\nIgnore?"))
+                        if (!UserInterractionConfig.AskIgnoreMalformedValue($"{file_path}\n\nIncremental deletion must have empty value:\n{line}"))
                             throw new SettingsLoadUserAbortedException();
                     HandleKey(key[..^1], value: null, ref need_resave);
                     continue;
@@ -175,7 +204,7 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
             }
             catch (FormatException e)
             {
-                if (!Prompt.AskYesNo("Settings format issue", $"{file_path}\n\nError parsing line:\n{line}\n\n{e.Message}\n\nIgnore?"))
+                if (!UserInterractionConfig.AskIgnoreMalformedValue($"{file_path}\n\nError parsing line:\n{line}\n\n{e.Message}"))
                     throw new SettingsLoadUserAbortedException();
             }
         if (save_all && key_count != field_tokens.Count)
@@ -246,7 +275,7 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
         {
             if (File.Exists(this.back_save_file_path))
             {
-                if (!Prompt.AskYesNo("Settings inconsistency", $"Backup file exists, but main settings file is missing:\n{file_path_wo_ext}\n\nSimply load backup?"))
+                if (!UserInterractionConfig.AskLoadBackupWhenNoOrg($"Backup file exists, but main settings file is missing:\n{file_path_wo_ext}"))
                     throw new SettingsLoadUserAbortedException();
                 this.data = LoadData(this.back_save_file_path, save_all, out _);
                 this.FullResave();
@@ -277,8 +306,6 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
             if (token.IsEqual(ref main_data, ref back_data))
                 continue;
 
-            var title = "Settings inconsistency";
-
             var content_sb = new StringBuilder();
             content_sb.AppendLine($"Settings at [{file_path_wo_ext}] have mismatch of {token.Name} field between main and backup files");
             content_sb.AppendLine();
@@ -295,15 +322,15 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
             content_sb.AppendLine(token.Serialize(ref back_data));
 
             const String P_Main = "Take main";
-            const String P_Back = "Take backup";
+            const String P_Backup = "Take backup";
             const String P_Abort = "Abort";
 
-            var choice = Prompt.AskAny(title, content_sb.ToString(), [P_Main, P_Back, P_Abort]);
+            var choice = UserInterractionConfig.AskLoadOptions(content_sb.ToString(), P_Main, P_Backup, P_Abort);
             switch (choice)
             {
                 case P_Main:
                     break;
-                case P_Back:
+                case P_Backup:
                     token.Copy(ref back_data, ref main_data);
                     break;
                 case P_Abort or null:
