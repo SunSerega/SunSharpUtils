@@ -349,9 +349,10 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
         private static readonly EqualityComparer<TField> eq_comp = EqualityComparer<TField>.Default;
 
         private delegate TField DGetter(ref TData data);
-        private delegate void DSetter(ref TData data, TField value);
+        private delegate void DSetter(ref TData data, TField? value);
 
         private readonly String name;
+        private readonly Boolean is_class_nullable;
         private readonly DGetter getter;
         private readonly DSetter setter;
         private readonly TField def_val;
@@ -368,6 +369,7 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
             if (tokens_initialized)
                 throw new InvalidOperationException("Field tokens must be defined before the first settings container is created");
             this.name = field.Name;
+            this.is_class_nullable = new NullabilityInfoContext().Create(field).WriteState != NullabilityState.NotNull;
             if (this.name.EndsWith('!'))
                 throw new ArgumentException("Field name must not end with '!', as it is reserved for incremental value deletion");
             {
@@ -401,6 +403,8 @@ public abstract class SettingsContainer<TSelf, TData> : SettingsContainerBase
         {
             if (eq_comp.Equals(value, this.Get(ref data)))
                 return false;
+            if (!this.is_class_nullable && value is null)
+                throw new InvalidOperationException($"Cannot set a non-nullable field {this.name} to null");
             this.setter(ref data, value);
             return true;
         }

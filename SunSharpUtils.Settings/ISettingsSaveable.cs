@@ -12,9 +12,9 @@ public interface ISettingsSaveable<TSelf>
 
     /// <summary>
     /// </summary>
-    static abstract String SerializeSetting(TSelf setting);
+    static abstract String SerializeSetting(TSelf? setting);
     /// <summary>
     /// </summary>
-    static abstract TSelf DeserializeSetting(String setting);
+    static abstract TSelf? DeserializeSetting(String setting);
 
 }

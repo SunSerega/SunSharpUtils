@@ -100,10 +100,10 @@ public static class StringSaver
 
     /// <summary>
     /// </summary>
-    public static SettingsFieldSaver<String?> MultiLine { get; } = (Utils.EscapeMultiLine, Utils.UnescapeMultiLine);
+    public static SettingsFieldSaver<String> MultiLine { get; } = (Utils.EscapeMultiLine, Utils.UnescapeMultiLine);
 
     /// <summary>
     /// </summary>
-    public static SettingsFieldSaver<String?> SingleLine { get; } = (Utils.EscapeSingleLine, Utils.UnescapeSingleLine);
+    public static SettingsFieldSaver<String> SingleLine { get; } = (Utils.EscapeSingleLine, Utils.UnescapeSingleLine);
 
 }

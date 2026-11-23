@@ -20,10 +20,10 @@ public abstract class SettingsFieldSaver<TField>
 
     /// <summary>
     /// </summary>
-    protected abstract String SerializeImpl(TField value);
+    protected abstract String SerializeImpl(TField? value);
     /// <summary>
     /// </summary>
-    public String Serialize(TField value)
+    public String Serialize(TField? value)
     {
         var res = this.SerializeImpl(value);
         if (StringSaver.Utils.HasNewlines(res))
@@ -33,20 +33,20 @@ public abstract class SettingsFieldSaver<TField>
 
     /// <summary>
     /// </summary>
-    protected abstract TField DeserializeImpl(String value);
+    protected abstract TField? DeserializeImpl(String value);
     /// <summary>
     /// </summary>
-    public TField Deserialize(String value)
+    public TField? Deserialize(String value)
     {
         if (StringSaver.Utils.HasNewlines(value))
             throw new FormatException("Newline characters are not allowed in setting values");
         return this.DeserializeImpl(value);
     }
 
-    private sealed class LambdaSaver(Func<TField, String> ser, Func<String, TField> deser) : SettingsFieldSaver<TField>
+    private sealed class LambdaSaver(Func<TField?, String> ser, Func<String, TField?> deser) : SettingsFieldSaver<TField>
     {
-        protected override String SerializeImpl(TField value) => ser(value);
-        protected override TField DeserializeImpl(String value) => deser(value);
+        protected override String SerializeImpl(TField? value) => ser(value);
+        protected override TField? DeserializeImpl(String value) => deser(value);
     }
     /// <summary>
     /// Defines a custom saver using delegates and sets it as default
@@ -54,7 +54,7 @@ public abstract class SettingsFieldSaver<TField>
     /// <param name="ser"></param>
     /// <param name="deser"></param>
     /// <exception cref="InvalidOperationException"></exception>
-    public static SettingsFieldSaver<TField> DefineDefaultLambda(Func<TField, String> ser, Func<String, TField> deser)
+    public static SettingsFieldSaver<TField> DefineDefaultLambda(Func<TField?, String> ser, Func<String, TField?> deser)
     {
         if (Default is not null)
             throw new InvalidOperationException("Default saver already defined");
@@ -62,7 +62,7 @@ public abstract class SettingsFieldSaver<TField>
     }
     /// <summary>
     /// </summary>
-    public static implicit operator SettingsFieldSaver<TField>((Func<TField, String> ser, Func<String, TField> deser) t) => new LambdaSaver(t.ser, t.deser);
+    public static implicit operator SettingsFieldSaver<TField>((Func<TField?, String> ser, Func<String, TField?> deser) t) => new LambdaSaver(t.ser, t.deser);
 
     private sealed class NumberSaver<T> : SettingsFieldSaver<T>
         where T : struct, TField, System.Numerics.IBinaryNumber<T>
@@ -77,8 +77,8 @@ public abstract class SettingsFieldSaver<TField>
     private sealed class SelfReporterSaver<T> : SettingsFieldSaver<T>
         where T : TField, ISettingsSaveable<T>
     {
-        protected override String SerializeImpl(T value) => T.SerializeSetting(value);
-        protected override T DeserializeImpl(String value) => T.DeserializeSetting(value);
+        protected override String SerializeImpl(T? value) => T.SerializeSetting(value);
+        protected override T? DeserializeImpl(String value) => T.DeserializeSetting(value);
     }
 
     private sealed class NullableSaver<T>(SettingsFieldSaver<T> base_saver) : SettingsFieldSaver<T?>
@@ -112,10 +112,10 @@ public abstract class SettingsFieldSaver<TField>
     {
 
         if (typeof(TField) == typeof(String))
-            Default = (SettingsFieldSaver<TField>)(Object)StringSaver.SingleLine;
+            SettingsFieldSaver<String>.Default = StringSaver.SingleLine;
 
         if (typeof(TField) == typeof(Boolean))
-            Default = (SettingsFieldSaver<TField>)(Object)new SettingsFieldSaver<Boolean>.LambdaSaver(v => v ? "1" : "0", v => v != "0");
+            SettingsFieldSaver<Boolean>.Default = (v => v ? "1" : "0", v => v != "0");
 
         if (typeof(TField).GetInterfaces().Any(intr => intr.IsGenericType && intr.GetGenericTypeDefinition() == typeof(System.Numerics.IBinaryNumber<>)))
             Default = (SettingsFieldSaver<TField>?)Activator.CreateInstance(typeof(NumberSaver<>).MakeGenericType(typeof(TField), typeof(TField))) ?? throw null!;
