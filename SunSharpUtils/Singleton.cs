@@ -6,7 +6,7 @@ public interface ISingleton
 {
     /// <summary>
     /// </summary>
-    public abstract static ISingleton Instance { get; }
+    public static abstract ISingleton Instance { get; }
 }
 
 /// <summary>
