@@ -133,12 +133,12 @@ internal static partial class ExampleRpcApi
 		{
 			bw.WriteData(x);
 		});
-	}, new() { ActDescription = $"ExampleRpcApi.Method1({x})", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = default }, new() { TriesLimit = 3 });
+	}, new() { ActDescription = $"ExampleRpcApi.Method1({x})", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = default }, new() { TriesLimitKind = ETriesLimitKind.Limited, TriesLimit = 3 });
 
 	public static partial int Method2() => ClientConnector.ConnectBlocking(EClientCommand.Method2, (conn, _) =>
 	{
 		return conn.ReadMessage((br, _) => br.ReadData<int>());
-	}, new() { ActDescription = $"ExampleRpcApi.Method2()", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = default }, new() { TriesLimit = 5 });
+	}, new() { ActDescription = $"ExampleRpcApi.Method2()", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = default }, new() { TriesLimitKind = ETriesLimitKind.Limited, TriesLimit = 5 });
 
 	public static partial void MethodStreamed1Deferred(int input, System.Func<SunSharpUtils.DataStash.RpcEnumerable<int>, System.Threading.Tasks.Task> on_connected, System.Threading.CancellationToken read_cancel_token)
 	{
@@ -150,7 +150,7 @@ internal static partial class ExampleRpcApi
 			});
 			var enumerable = new RpcEnumerable<int>(conn, read_cancel_token);
 			return () => on_connected.Invoke(enumerable).GetAwaiter().GetResult();
-		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed1Deferred({input})", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = read_cancel_token }, new() { MinInitialConnectErrorCountBeforeReport = 1 });
+		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed1Deferred({input})", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = read_cancel_token }, new() { MinInitialConnectErrorCountBeforeReport = 1 });
 	}
 
 	public static partial void MethodStreamed2Deferred(System.Func<int, SunSharpUtils.DataStash.RpcEnumerable<int>, System.Threading.Tasks.Task> on_connected, System.Threading.CancellationToken read_cancel_token)
@@ -164,7 +164,7 @@ internal static partial class ExampleRpcApi
 			});
 			var enumerable = new RpcEnumerable<int>(conn, read_cancel_token);
 			return () => on_connected.Invoke(_arg1, enumerable).GetAwaiter().GetResult();
-		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed2Deferred()", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = read_cancel_token }, new() { MinInitialConnectErrorCountBeforeReport = 1 });
+		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed2Deferred()", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = read_cancel_token }, new() { MinInitialConnectErrorCountBeforeReport = 1 });
 	}
 
 	public static partial int MethodStreamed3Blocking(int input, System.Func<SunSharpUtils.DataStash.RpcEnumerable<int>, System.Threading.Tasks.Task<int>> on_connected, System.Threading.CancellationToken read_cancel_token)
@@ -177,11 +177,11 @@ internal static partial class ExampleRpcApi
 			});
 			var enumerable = new RpcEnumerable<int>(conn, read_cancel_token);
 			return on_connected.Invoke(enumerable).GetAwaiter().GetResult();
-		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed3Blocking({input})", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = read_cancel_token }, new() { TriesLimit = 1 });
+		}, new() { ActDescription = $"ExampleRpcApi.MethodStreamed3Blocking({input})", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = read_cancel_token }, new() { TriesLimitKind = ETriesLimitKind.Limited, TriesLimit = 1 });
 	}
 
 	public static partial void Method3ExpectedException() => ClientConnector.ConnectBlocking(EClientCommand.Method3ExpectedException, (conn, _) =>
 	{
-	}, new() { ActDescription = $"ExampleRpcApi.Method3ExpectedException()", IgnoreErrorsWhenServerNotPingable = true, ExtraCancelToken = default }, new() { TriesLimit = null });
+	}, new() { ActDescription = $"ExampleRpcApi.Method3ExpectedException()", IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = default }, new() { TriesLimitKind = ETriesLimitKind.BasedOnConnectorInit, TriesLimit = -1 });
 
 }

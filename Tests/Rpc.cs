@@ -45,15 +45,14 @@ public class Rpc
         using var listener = new Socket(SocketType.Stream, ProtocolType.Tcp);
         listener.Bind(new IPEndPoint(IPAddress.Loopback, 12345));
         listener.Listen(backlog: 1);
-        ExampleRpcApi.ClientConnector.Init(new()
+        ExampleRpcApi.ClientConnector.InitUsingSockets(new()
         {
             Host = "localhost",
             Port = 12345,
-            CancelToken = default,
 
             SendTimeout = TimeSpan.FromMinutes(1),
             ReceiveTimeout = TimeSpan.FromMinutes(1),
-        });
+        }, global_cancel_token: default);
 
         async Task TestMethod(Action send, ProcessClientOptionalConfig handlers)
         {
@@ -70,7 +69,7 @@ public class Rpc
                 OnMethodStreamed3Blocking = handlers.OnMethodStreamed3Blocking,
                 OnMethod3ExpectedException = handlers.OnMethod3ExpectedException,
             });
-            client_processor.ProcessClient(client_socket, default);
+            client_processor.ProcessConnectedClient(client_socket, default);
             await send_task;
         }
 

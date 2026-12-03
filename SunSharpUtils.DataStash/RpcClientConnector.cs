@@ -1,23 +1,28 @@
 ﻿using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 
 using SunSharpUtils.Ext.Bin;
 using SunSharpUtils.Ext.Exceptions;
 using SunSharpUtils.Ext.Linq;
+using SunSharpUtils.Threading;
 using SunSharpUtils.WinSvc;
 
 namespace SunSharpUtils.DataStash;
 
-//TODO VRCT does the whole thing with a single streamed rpc method, where it verifies set ip on first succesful connect
-// - I can split that design into 2 methods: Ping (initial verify server exists at ip) and then the actual deferred streamed method
-//TODO I can make a common abstract class for WPF client RPC methods
-// - abstract method TryConnectImpl, to be overriden with a call to TryConnect
-// - static method for letting user choose the server ip
+//TODO Extend RPC to also allow nested RPC classes
+// - Client passes in delegate, using the instance of nested RPC class, and can use any methods of that class in any order
+
+//TODO Deal with async better
+// - Right now the blocking streamed method forces task wait in current thread
+// - Actually, any reads of RpcEnumerable will be async, so I might as well force the whole RPC method to be async
 
 //TODO Maybe change the namespace using compiler directives?
 #pragma warning disable IDE0079 // Remove unnecessary suppression
@@ -34,9 +39,27 @@ public sealed class RpcClientConnector(String target_description)
 
     #region Init
 
+    #region Common
+
+    private abstract class IImplementation
+    {
+        public required Boolean DefaultIgnoreErrorsWhenServerNotPingable { get; init; }
+        public required CancellationToken GlobalCancelToken { get; init; }
+
+        public abstract void UseNewConnection(String target_description, String act_description, Action<RpcConnection> use, CancellationToken cancel_token);
+        public abstract void SetTriesLimit(out ETriesLimitKind tries_limit_kind, out Int32 tries_limit);
+    }
+
+    private IImplementation? implementation = null;
+    private IImplementation ImplementationOrThrow => this.implementation ?? throw new InvalidOperationException($"{this} is not initialized");
+
+    #endregion
+
+    #region Socket
+
     /// <summary>
     /// </summary>
-    public readonly struct Config()
+    public readonly struct InitUsingSocketsConfig()
     {
         /// <summary>
         /// </summary>
@@ -44,9 +67,6 @@ public sealed class RpcClientConnector(String target_description)
         /// <summary>
         /// </summary>
         public required Int32 Port { get; init; }
-        /// <summary>
-        /// </summary>
-        public required CancellationToken CancelToken { get; init; }
 
         /// <summary>
         /// Default: 1 minute
@@ -62,16 +82,190 @@ public sealed class RpcClientConnector(String target_description)
         public override String ToString() =>
             $"{this.Host}:{this.Port}";
     }
-    private Config? config = null;
+
+    private sealed class ImplementationUsingSockets(InitUsingSocketsConfig config) : IImplementation
+    {
+        private readonly InitUsingSocketsConfig config = config;
+        private readonly Lock l_new_socket = new();
+
+        public override void SetTriesLimit(out ETriesLimitKind tries_limit_kind, out Int32 tries_limit)
+        {
+            tries_limit_kind = ETriesLimitKind.Infinite;
+            tries_limit = -1;
+        }
+
+        public override void UseNewConnection(String target_description, String act_description, Action<RpcConnection> use, CancellationToken cancel_token)
+        {
+            using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+            {
+                // -1 if Timeout.InfiniteTimeSpan
+                ReceiveTimeout = (Int32)this.config.ReceiveTimeout.TotalMilliseconds,
+                SendTimeout = (Int32)this.config.SendTimeout.TotalMilliseconds,
+            };
+
+            lock (this.l_new_socket)
+                socket.Connect(this.config.Host, this.config.Port);
+            using var connection = RpcConnection.FromSocket(socket, act_description, cancel_token);
+
+            use.Invoke(connection);
+        }
+
+        public override String ToString() => this.config.ToString();
+    }
+
+    /// <summary>
+    /// Initializes the connector to connect to a server through a TCP socket
+    /// </summary>
+    public void InitUsingSockets(InitUsingSocketsConfig config, CancellationToken global_cancel_token)
+    {
+        if (this.implementation is not null)
+            throw new InvalidOperationException($"{this} is already initialized");
+        this.implementation = new ImplementationUsingSockets(config)
+        {
+            DefaultIgnoreErrorsWhenServerNotPingable = true,
+            GlobalCancelToken = global_cancel_token,
+        };
+    }
+
+    #endregion
+
+    #region STD IO
+
     /// <summary>
     /// </summary>
-    public void Init(Config config)
+    public readonly struct InitUsingStdIoConfig()
     {
-        if (this.config is not null)
-            throw new InvalidOperationException($"{this} is already initialized");
-        this.config = config;
+        /// <summary>
+        /// </summary>
+        public required Boolean RunAsUser { get; init; }
+        /// <summary>
+        /// </summary>
+        public required String ExeToRun { get; init; }
+        /// <summary>
+        /// </summary>
+        public String? Args { get; init; }
+        /// <summary>
+        /// </summary>
+        public required String WorkingDir { get; init; }
     }
-    private Config ConfigOrThrow => this.config ?? throw new InvalidOperationException($"{this} is not initialized");
+
+    private sealed class ImplementationUsingStdIo(InitUsingStdIoConfig config) : IImplementation
+    {
+        private readonly InitUsingStdIoConfig config = config;
+
+        public override void SetTriesLimit(out ETriesLimitKind tries_limit_kind, out Int32 tries_limit)
+        {
+            tries_limit_kind = ETriesLimitKind.Limited;
+            tries_limit = 1;
+        }
+
+        public override void UseNewConnection(String target_description, String act_description, Action<RpcConnection> use, CancellationToken cancel_token)
+        {
+            if (!this.config.RunAsUser || !WindowsIdentity.GetCurrent().IsSystem)
+            {
+                var start_info = new ProcessStartInfo(this.config.ExeToRun, this.config.Args ?? String.Empty)
+                {
+                    WorkingDirectory = this.config.WorkingDir,
+
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+
+                using var proc = new Process()
+                {
+                    StartInfo = start_info,
+                };
+                proc.Start();
+
+                proc.ErrorDataReceived += (o, e) =>
+                {
+                    if (e.Data is null)
+                        return;
+                    Err.Handle($"{target_description}: {e.Data}");
+                };
+                proc.BeginErrorReadLine();
+
+                using var connection = RpcConnection.FromProcess(proc, act_description, cancel_token);
+
+                use.Invoke(connection);
+            }
+            else
+            {
+                RunAsUser.UseCurrentUserTokens(users =>
+                {
+                    if (users.Length != 1)
+                        throw new InvalidOperationException($"Expected exactly one active user, but found {users.Length}");
+                    using var proc = RunAsUser.StartProcess(users.Single(), new()
+                    {
+                        ExeFullFilePath = this.config.ExeToRun,
+                        Arguments = this.config.Args,
+                        WorkingDir = this.config.WorkingDir,
+
+                        ShowWindow = false,
+                        RedirectStdIn = true,
+                        RedirectStdOut = true,
+                        RedirectStdErr = true,
+                    });
+
+                    //proc.NetProcess.Exited += (o, e) =>
+                    //{
+                    //    Err.Handle($"RunAsUser Process {proc.NetProcess.Id} exited");
+                    //};
+
+                    var err_read_task = Task.Run(async () =>
+                    {
+                        var err_stream = proc.StdErr ?? throw null!;
+                        var sr = new StreamReader(err_stream, leaveOpen: true);
+                        while (true)
+                        {
+                            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel_token);
+                            //cts.CancelAfter(TimeSpan.FromMinutes(1));
+                            try
+                            {
+                                var line = await sr.ReadLineAsync(cts.Token);
+                                if (line is null)
+                                    break;
+                                Err.Handle($"{target_description}: {line}");
+                            }
+                            catch (Exception ex) when (ex.IsOnlyNestedOpCanceledExceptions(cts.Token))
+                            {
+                                break;
+                            }
+                        }
+                    }, cancel_token).HandleException();
+
+                    var in_stream = proc.StdIn ?? throw null!;
+                    var out_stream = proc.StdOut ?? throw null!;
+                    using (var connection = RpcConnection.FromStreams($"RunAsUser Process {proc.NetProcess.Id} STD IO", close: () => { }, out_stream, in_stream, act_description, cancel_token))
+                        use.Invoke(connection);
+
+                    err_read_task.GetAwaiter().GetResult();
+                });
+
+            }
+
+        }
+
+        public override String ToString() => "STD IO";
+    }
+
+    /// <summary>
+    /// Initializes the connector to launch a new process and connect to it through its STD IO streams
+    /// </summary>
+    public void InitUsingStdIo(InitUsingStdIoConfig config, CancellationToken global_cancel_token)
+    {
+        if (this.implementation is not null)
+            throw new InvalidOperationException($"{this} is already initialized");
+        this.implementation = new ImplementationUsingStdIo(config)
+        {
+            DefaultIgnoreErrorsWhenServerNotPingable = false,
+            GlobalCancelToken = global_cancel_token,
+        };
+    }
+
+    #endregion
 
     #endregion
 
@@ -85,12 +279,13 @@ public sealed class RpcClientConnector(String target_description)
     {
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(this.ConfigOrThrow.CancelToken);
+            var implementation = this.ImplementationOrThrow;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(implementation.GlobalCancelToken);
             cts.CancelAfter(timeout);
-            using var socket = this.ConnectNewSocket();
-            var stream = new NetworkStream(socket);
-            using var connection = new RpcConnection(socket, $"{nameof(TryConnect)} ping", cts.Token);
-            connection.WriteMessage((bw, _) => bw.WriteEnum(EConnectionType.Ping));
+            implementation.UseNewConnection(this.target_description, $"{nameof(TryConnect)} ping", connection =>
+            {
+                connection.WriteMessage((bw, _) => bw.WriteEnum(EConnectionType.Ping));
+            }, cts.Token);
             return true;
         }
         catch
@@ -118,7 +313,7 @@ public sealed class RpcClientConnector(String target_description)
         public required String ActDescription { get; init; }
         /// <summary>
         /// </summary>
-        public required Boolean IgnoreErrorsWhenServerNotPingable { get; init; }
+        public required Boolean? IgnoreErrorsWhenServerNotPingable { get; init; }
         /// <summary>
         /// </summary>
         public required CancellationToken ExtraCancelToken { get; init; }
@@ -134,7 +329,9 @@ public sealed class RpcClientConnector(String target_description)
         where TCommand : struct, Enum
         where TConnState : IConnectionState
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(this.ConfigOrThrow.CancelToken, common_config.ExtraCancelToken);
+        var implementation = this.ImplementationOrThrow;
+        var ignore_errors_when_server_not_pingable = common_config.IgnoreErrorsWhenServerNotPingable ?? implementation.DefaultIgnoreErrorsWhenServerNotPingable;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(implementation.GlobalCancelToken, common_config.ExtraCancelToken);
         var cancel_token = cts.Token;
         var try_i = 0;
         var errors = new List<Exception>();
@@ -145,11 +342,12 @@ public sealed class RpcClientConnector(String target_description)
             try
             {
                 cancel_token.ThrowIfCancellationRequested();
-                using var socket = this.ConnectNewSocket();
-                using var connection = new RpcConnection(socket, common_config.ActDescription, cancel_token);
-                connection.WriteMessage((bw, _) => bw.WriteEnum(EConnectionType.Invoke));
-                connection.WriteMessage((bw, _) => bw.WriteEnum(command));
-                connection.ReportErrorsWhile(() => conn_state.InvokeConnectedAct(connection, errors.Clear, cancel_token));
+                implementation.UseNewConnection(this.target_description, common_config.ActDescription, connection =>
+                {
+                    connection.WriteMessage((bw, _) => bw.WriteEnum(EConnectionType.Invoke));
+                    connection.WriteMessage((bw, _) => bw.WriteEnum(command));
+                    connection.ReportErrorsWhile(() => conn_state.InvokeConnectedAct(connection, errors.Clear, cancel_token));
+                }, cancel_token);
                 break;
             }
             catch (Exception ex) when (ex.IsOnlyNestedOpCanceledExceptions(cancel_token))
@@ -160,7 +358,7 @@ public sealed class RpcClientConnector(String target_description)
             }
             catch (Exception ex)
             {
-                if (common_config.IgnoreErrorsWhenServerNotPingable && !this.TryConnect())
+                if (ignore_errors_when_server_not_pingable && !this.TryConnect())
                 {
                     do
                     {
@@ -209,7 +407,10 @@ public sealed class RpcClientConnector(String target_description)
     {
         /// <summary>
         /// </summary>
-        public required Int32? TriesLimit { get; init; }
+        public required ETriesLimitKind TriesLimitKind { get; init; }
+        /// <summary>
+        /// </summary>
+        public required Int32 TriesLimit { get; init; }
     }
     private readonly struct BlockingConnectionState : IConnectionState
     {
@@ -238,17 +439,27 @@ public sealed class RpcClientConnector(String target_description)
     public void ConnectBlocking<TCommand>(TCommand command, Action<RpcConnection, CancellationToken> act, ConnectCommonConfig common_config, ConnectBlockingConfig blocking_config)
         where TCommand : struct, Enum
     {
+        var tries_limit_kind = blocking_config.TriesLimitKind;
+        var tries_limit = blocking_config.TriesLimit;
+        if (tries_limit_kind is ETriesLimitKind.BasedOnConnectorInit)
+            this.ImplementationOrThrow.SetTriesLimit(out tries_limit_kind, out tries_limit);
+
         this.ConnectForInvokeInternal(
             command,
             () => new BlockingConnectionState
             {
                 ConnectedAct = act,
-                ShouldReportImmediately = blocking_config.TriesLimit is null,
-                ShouldAlwaysFailFast = blocking_config.TriesLimit is 1,
+                ShouldReportImmediately = tries_limit_kind is ETriesLimitKind.Infinite,
+                ShouldAlwaysFailFast = tries_limit_kind is ETriesLimitKind.Limited && tries_limit is 1,
             },
             common_config,
             swalow_op_cancel: false,
-            max_errors: blocking_config.TriesLimit
+            max_errors: tries_limit_kind switch
+            {
+                ETriesLimitKind.Infinite => null,
+                ETriesLimitKind.Limited => tries_limit,
+                _ => throw new NotImplementedException($"tries_limit_kind={tries_limit_kind}")
+            }
         );
     }
     /// <summary>
@@ -327,25 +538,6 @@ public sealed class RpcClientConnector(String target_description)
 
     #endregion
 
-    #region Raw connect
-
-    private readonly Lock l_new_socket = new();
-    private Socket ConnectNewSocket()
-    {
-        var config = this.ConfigOrThrow;
-        using var lock_scope = this.l_new_socket.EnterScope();
-        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
-        {
-            // -1 if Timeout.InfiniteTimeSpan
-            ReceiveTimeout = (Int32)config.ReceiveTimeout.TotalMilliseconds,
-            SendTimeout = (Int32)config.SendTimeout.TotalMilliseconds,
-        };
-        socket.Connect(config.Host, config.Port);
-        return socket;
-    }
-
-    #endregion
-
     #endregion
 
     #region Server-side
@@ -355,28 +547,35 @@ public sealed class RpcClientConnector(String target_description)
     public interface IClientProcessor
     {
         /// <summary>
-        /// Routes the client command to different methods based on the read enums
+        /// Routes the client command in socket to different methods based on the read enums
         /// </summary>
-        public void ProcessClient(Socket socket, CancellationToken cancel_token);
+        public void ProcessConnectedClient(Socket socket, CancellationToken cancel_token);
+        /// <summary>
+        /// Routes the client command in Console.In to different methods based on the read enums
+        /// </summary>
+        public void ProcessStdIoClient(CancellationToken cancel_token);
     }
     /// <summary>
     /// </summary>
     public sealed class ClientProcessor<TCommand>(String rpc_class_name, KeyValuePair<TCommand, Func<RpcConnection, CancellationToken, Boolean>>[] command_handlers) : IClientProcessor
         where TCommand : struct, Enum
     {
-        private readonly String act_description = $"{rpc_class_name}.ProcessClient";
+        private readonly String act_description = $"{rpc_class_name}.ProcessConnectedClient";
         private readonly FrozenDictionary<TCommand, Func<RpcConnection, CancellationToken, Boolean>> command_handlers_dict = command_handlers.ToFrozenDictionary();
 
         /// <inheritdoc/>
-        public void ProcessClient(Socket socket, CancellationToken cancel_token) =>
-            ConnectServer(this.act_description, this.command_handlers_dict, socket, cancel_token);
+        public void ProcessConnectedClient(Socket socket, CancellationToken cancel_token) =>
+            ConnectServer(RpcConnection.FromSocket(socket, this.act_description, cancel_token), this.command_handlers_dict, cancel_token);
+
+        /// <inheritdoc/>
+        public void ProcessStdIoClient(CancellationToken cancel_token) =>
+            ConnectServer(RpcConnection.FromStdIo(this.act_description, cancel_token), this.command_handlers_dict, cancel_token);
 
     }
-    private static void ConnectServer<TCommand>(String act_description, FrozenDictionary<TCommand, Func<RpcConnection, CancellationToken, Boolean>> command_handlers, Socket socket, CancellationToken cancel_token)
+    private static void ConnectServer<TCommand>(RpcConnection connection, FrozenDictionary<TCommand, Func<RpcConnection, CancellationToken, Boolean>> command_handlers, CancellationToken cancel_token)
         where TCommand : struct, Enum
     {
         var keep_connection_open = false;
-        var connection = new RpcConnection(socket, act_description, cancel_token);
         using var connection_disposer = new LambdaDisposable(() =>
         {
             if (keep_connection_open)
@@ -447,7 +646,7 @@ public sealed class RpcClientConnector(String target_description)
         WinSvcCommon.StartSocketListener(new()
         {
             Port = config.Port,
-            OnClient = socket => client_processor.ProcessClient(socket, svc_stop_token),
+            OnClient = socket => client_processor.ProcessConnectedClient(socket, svc_stop_token),
 
             ReceiveTimeout = config.ReceiveTimeout,
             SendTimeout = config.SendTimeout,
@@ -459,7 +658,7 @@ public sealed class RpcClientConnector(String target_description)
     /// <summary>
     /// </summary>
     public override String ToString() =>
-        $"RpcClientConnector[{this.target_description}]({this.config?.ToString() ?? "not initialized"})";
+        $"RpcClientConnector[{this.target_description}]({this.implementation?.ToString() ?? "not initialized"})";
 
     private enum EConnectionType : SByte
     {

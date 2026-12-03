@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq;
+using System.IO;
 using System.Runtime.InteropServices;
 
+using Microsoft.Win32.SafeHandles;
+
 using SunSharpUtils.Ext.Array;
-using SunSharpUtils.Ext.Linq;
 using SunSharpUtils.Ext.Objects;
 
 namespace SunSharpUtils.WinSvc;
@@ -37,7 +39,7 @@ public static class RunAsUser
                 return Marshal.PtrToStructure<WinApi.WTS_SESSION_INFOW>(ptr);
             });
         });
-        Prompt.Notify($"Found {pCount} sessions: {sessions.Select(s => $"[{s.SessionId}]'{s.pWinStationName}'=>{s.State}").JoinToString("; ")}");
+        //Prompt.Notify($"Found {pCount} sessions: {sessions.Select(s => $"[{s.SessionId}]'{s.pWinStationName}'=>{s.State}").JoinToString("; ")}");
 
         var active_session_ids = new List<UInt32>(sessions.Length);
         foreach (var s in sessions)
@@ -85,17 +87,46 @@ public static class RunAsUser
         act.Invoke(user_tokens.ToArray());
     }
 
+    /// <summary>Represents configuration for starting a process.
+    /// </summary>
+    public readonly struct StartProcessConfig()
+    {
+        /// <summary>
+        /// Gets or initializes the full file path to the executable.
+        /// </summary>
+        public String? ExeFullFilePath { get; init; } = null;
+        /// <summary>
+        /// </summary>
+        public String? Arguments { get; init; } = null;
+        /// <summary>
+        /// </summary>
+        public String? WorkingDir { get; init; } = null;
+        /// <summary>
+        /// </summary>
+        public Boolean ShowWindow { get; init; } = true;
+        /// <summary>
+        /// </summary>
+        public Boolean RedirectStdIn { get; init; } = false;
+        /// <summary>
+        /// </summary>
+        public Boolean RedirectStdOut { get; init; } = false;
+        /// <summary>
+        /// </summary>
+        public Boolean RedirectStdErr { get; init; } = false;
+    }
     /// <summary>
     /// Uses user token to start an executable under this user
     /// </summary>
     /// <param name="user"></param>
-    /// <param name="exe_file_path">Must either be full path, or null (with exe path resolved from the first arg)</param>
-    /// <param name="exe_args"></param>
-    /// <param name="working_dir"></param>
+    /// <param name="config"></param>
     /// <exception cref="Win32Exception"></exception>
-    public static void StartProcess(UserToken user, String? exe_file_path, String? exe_args, String? working_dir)
+    public static LaunchedProcess StartProcess(UserToken user, StartProcessConfig config)
     {
-        var flags = WinApi.CREATE_PROCESS_FLAGS.CREATE_UNICODE_ENVIRONMENT | WinApi.CREATE_PROCESS_FLAGS.CREATE_NEW_CONSOLE;
+        var flags = WinApi.CREATE_PROCESS_FLAGS.CREATE_UNICODE_ENVIRONMENT;
+        if (config.ShowWindow)
+            flags |= WinApi.CREATE_PROCESS_FLAGS.CREATE_NEW_CONSOLE;
+        else
+            flags |= WinApi.CREATE_PROCESS_FLAGS.CREATE_NO_WINDOW;
 
         if (!WinApi.CreateEnvironmentBlock(out var env, user.ph_token, bInherit: false))
             throw new Win32Exception();
@@ -105,27 +136,102 @@ public static class RunAsUser
                 Err.Handle(new Win32Exception());
         });
 
-        // CreateProcessAsUserW only resolves PATH if exe_file_path is null
-        // - But for now I think it's best I specify full path every time
-        //exe_args = $"\"{exe_file_path}\" {exe_args}";
-        //exe_file_path = null!;
+        var (std_in_read, std_in_write) = config.RedirectStdIn ? CreateInheritablePipe() : default;
+        using var std_in_disposer = new LambdaDisposable(() =>
+        {
+            if (std_in_read != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_in_read));
+            if (std_in_write != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_in_write));
+        });
+        var (std_out_read, std_out_write) = config.RedirectStdOut ? CreateInheritablePipe() : default;
+        using var std_out_disposer = new LambdaDisposable(() =>
+        {
+            if (std_out_read != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_out_read));
+            if (std_out_write != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_out_write));
+        });
+        var (std_err_read, std_err_write) = config.RedirectStdErr ? CreateInheritablePipe() : default;
+        using var std_err_disposer = new LambdaDisposable(() =>
+        {
+            if (std_err_read != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_err_read));
+            if (std_err_write != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(std_err_write));
+        });
+
+        // Prevent the child process from inheriting pipe handle of this processes side
+        if (config.RedirectStdIn)
+            WinApiWrapped.SetHandleInformation(std_in_write, WinApi.HANDLE_FLAGS.INHERIT, 0);
+        if (config.RedirectStdOut)
+            WinApiWrapped.SetHandleInformation(std_out_read, WinApi.HANDLE_FLAGS.INHERIT, 0);
+        if (config.RedirectStdErr)
+            WinApiWrapped.SetHandleInformation(std_err_read, WinApi.HANDLE_FLAGS.INHERIT, 0);
 
         var startup_info = new WinApi.STARTUPINFOW()
         {
-            dwFlags = WinApi.STARTUPINFOW.STARTF.NONE,
+            dwFlags = WinApi.STARTUPINFOW.STARTF.USESTDHANDLES | WinApi.STARTUPINFOW.STARTF.USESHOWWINDOW,
+            wShowWindow = config.ShowWindow ? WinApi.STARTUPINFOW.SHOWWINDOW.SHOW : WinApi.STARTUPINFOW.SHOWWINDOW.HIDE,
             lpDesktop = @"winsta0\default",
+            hStdInput = std_in_read,
+            hStdOutput = std_out_write,
+            hStdError = std_err_write,
         };
-        if (!WinApi.CreateProcessAsUserW(user.ph_token, exe_file_path, exe_args, IntPtr.Zero, IntPtr.Zero, false, flags, env, working_dir, in startup_info, out var process_info))
+        if (!WinApi.CreateProcessAsUserW(
+            user.ph_token, config.ExeFullFilePath, config.Arguments,
+            IntPtr.Zero, IntPtr.Zero, bInheritHandles: true, flags,
+            env, config.WorkingDir, in startup_info, out var process_info
+        ))
             throw new Win32Exception();
         using var process_disposer = new LambdaDisposable(() =>
         {
-            if (!WinApi.CloseHandle(process_info.hThread))
-                Err.Handle(new Win32Exception());
-            if (!WinApi.CloseHandle(process_info.hProcess))
-                Err.Handle(new Win32Exception());
+            if (process_info.hThread != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(process_info.hThread));
+            if (process_info.hProcess != IntPtr.Zero)
+                Err.HandleDuring(() => WinApiWrapped.CloseHandle(process_info.hProcess));
         });
 
-        Prompt.Notify($"Started process {process_info.dwProcessId:X} under user {user}");
+        if (config.RedirectStdIn)
+        {
+            WinApiWrapped.CloseHandle(std_in_read);
+            std_in_read = default;
+        }
+        if (config.RedirectStdOut)
+        {
+            WinApiWrapped.CloseHandle(std_out_write);
+            std_out_write = default;
+        }
+        if (config.RedirectStdErr)
+        {
+            WinApiWrapped.CloseHandle(std_err_write);
+            std_err_write = default;
+        }
+
+        var std_in_stream = config.RedirectStdIn ? new FileStream(new SafeFileHandle(std_in_write, true), FileAccess.Write) : null;
+        using var std_in_stream_disposer = new LambdaDisposable(() => std_in_stream?.Dispose());
+        std_in_write = default;
+
+        var std_out_stream = config.RedirectStdOut ? new FileStream(new SafeFileHandle(std_out_read, true), FileAccess.Read) : null;
+        using var std_out_stream_disposer = new LambdaDisposable(() => std_out_stream?.Dispose());
+        std_out_read = default;
+
+        var std_err_stream = config.RedirectStdErr ? new FileStream(new SafeFileHandle(std_err_read, true), FileAccess.Read) : null;
+        using var std_err_stream_disposer = new LambdaDisposable(() => std_err_stream?.Dispose());
+        std_err_read = default;
+
+        var proc = new LaunchedProcess(process_info.dwProcessId)
+        {
+            StdIn = std_in_stream,
+            StdOut = std_out_stream,
+            StdErr = std_err_stream,
+        };
+        std_in_stream = null;
+        std_out_stream = null;
+        std_err_stream = null;
+
+        //Prompt.Notify($"Started process {process_info.dwProcessId:X} under user {user}");
+        return proc;
     }
 
     /// <summary>
@@ -139,10 +245,72 @@ public static class RunAsUser
         public override String ToString() => $"{nameof(UserToken)}[0x{this.ph_token:X}]";
     }
 
+    /// <summary>
+    /// </summary>
+    public sealed class LaunchedProcess : IDisposable
+    {
+        /// <summary>
+        /// </summary>
+        public Process NetProcess { get; }
+        /// <summary>
+        /// </summary>
+        public FileStream? StdIn { get; internal init; }
+        /// <summary>
+        /// </summary>
+        public FileStream? StdOut { get; internal init; }
+        /// <summary>
+        /// </summary>
+        public FileStream? StdErr { get; internal init; }
+
+        internal LaunchedProcess(UInt32 id)
+        {
+            this.NetProcess = Process.GetProcessById((Int32)id);
+            this.NetProcess.EnableRaisingEvents = true;
+        }
+
+        /// <summary>
+        /// </summary>
+        public void Dispose()
+        {
+            if (!this.NetProcess.HasExited)
+                this.NetProcess.Kill(entireProcessTree: true);
+            this.NetProcess.Dispose();
+            this.StdIn?.Dispose();
+            this.StdOut?.Dispose();
+            this.StdErr?.Dispose();
+        }
+    }
+
+    private static (IntPtr read, IntPtr write) CreateInheritablePipe()
+    {
+        if (!WinApi.CreatePipe(out var read, out var write, new() { bInheritHandle = true }, 0))
+            throw new Win32Exception();
+        return (read, write);
+    }
+
+    private static class WinApiWrapped
+    {
+
+        public static void CloseHandle(IntPtr handle)
+        {
+            if (!WinApi.CloseHandle(handle))
+                throw new Win32Exception();
+        }
+
+        public static void SetHandleInformation(IntPtr handle, WinApi.HANDLE_FLAGS mask, WinApi.HANDLE_FLAGS flags)
+        {
+            if (!WinApi.SetHandleInformation(handle, mask, flags))
+                throw new Win32Exception();
+        }
+
+    }
+
     [SuppressMessage("Style", "IDE1006:Naming Styles", Justification = "API names")]
     [SuppressMessage("Interoperability", "SYSLIB1054:Use 'LibraryImportAttribute' instead of 'DllImportAttribute' to generate P/Invoke marshalling code at compile time", Justification = "[LibraryImport] is a stub")]
     private static class WinApi
     {
+
+        #region Functions
 
         [DllImport("Kernel32.dll")]
         public static extern UInt32 WTSGetActiveConsoleSessionId();
@@ -182,6 +350,25 @@ public static class RunAsUser
             in STARTUPINFOW startupInfo,
             out PROCESS_INFORMATION processInformation
         );
+
+        [DllImport("Kernel32.dll", SetLastError = true)]
+        public static extern Boolean CreatePipe(
+            out IntPtr readPipe,
+            out IntPtr writePipe,
+            in SECURITY_ATTRIBUTES pipeAttributes,
+            UInt32 nSize
+        );
+
+        [DllImport("Kernel32.dll", SetLastError = true)]
+        public static extern Boolean SetHandleInformation(
+            IntPtr hObject,
+            HANDLE_FLAGS dwMask,
+            HANDLE_FLAGS dwFlags
+        );
+
+        #endregion
+
+        #region Types
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct WTS_SESSION_INFOW
@@ -255,7 +442,7 @@ public static class RunAsUser
             public UInt32 dwYCountChars;
             public UInt32 dwFillAttribute;
             public STARTF dwFlags;
-            public UInt16 wShowWindow;
+            public SHOWWINDOW wShowWindow;
             public UInt16 cbReserved2;
             public IntPtr lpReserved2;
             public IntPtr hStdInput;
@@ -280,6 +467,22 @@ public static class RunAsUser
                 USESTDHANDLES = 0x00000100,
             }
 
+            public enum SHOWWINDOW : UInt16
+            {
+                HIDE = 0,
+                NORMAL = 1,
+                SHOWMINIMIZED = 2,
+                MAXIMIZE = 3,
+                SHOWNOACTIVATE = 4,
+                SHOW = 5,
+                MINIMIZE = 6,
+                SHOWMINNOACTIVE = 7,
+                SHOWNA = 8,
+                RESTORE = 9,
+                //SHOWDEFAULT = 10, // Not valid for STARTUPINFOW
+                FORCEMINIMIZE = 11
+            }
+
         }
 
         public struct PROCESS_INFORMATION
@@ -289,6 +492,23 @@ public static class RunAsUser
             public UInt32 dwProcessId;
             public UInt32 dwThreadId;
         }
+
+        public struct SECURITY_ATTRIBUTES()
+        {
+            public UInt32 nLength = (UInt32)Marshal.SizeOf<SECURITY_ATTRIBUTES>();
+            public IntPtr lpSecurityDescriptor;
+            public Boolean bInheritHandle;
+        }
+
+        [Flags]
+        public enum HANDLE_FLAGS : UInt32
+        {
+            NONE = 0,
+            INHERIT = 0x00000001,
+            PROTECT_FROM_CLOSE = 0x00000002
+        }
+
+        #endregion
 
     }
 

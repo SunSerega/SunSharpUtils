@@ -2,6 +2,11 @@
 
 namespace SunSharpUtils.DataStash;
 
+//TODO Maybe change the namespace using compiler directives?
+#pragma warning disable IDE0079 // Remove unnecessary suppression
+#pragma warning disable CS0436 // Type conflicts with imported type
+#pragma warning restore IDE0079 // Remove unnecessary suppression
+
 /// <summary>
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
@@ -10,9 +15,9 @@ public class RpcApiAttribute : Attribute
     /// <summary>
     /// Ignored errors will not count towards the <see cref="RpcApiBlockingAttribute.TriesLimit"/> or <see cref="RpcApiDeferredAttribute.MinInitialConnectErrorCountBeforeReport"/>
     /// <para/>
-    /// Default: true
+    /// Default: based on the <see cref="RpcClientConnector"/> init (sockets: true, std-io: false)
     /// </summary>
-    public Boolean IgnoreErrorsWhenServerNotPingable { get; init; } = true;
+    public Boolean IgnoreErrorsWhenServerNotPingable { get; init; }
 }
 
 /// <summary>
@@ -24,11 +29,17 @@ public class RpcApiAttribute : Attribute
 public class RpcApiBlockingAttribute : Attribute
 {
     /// <summary>
-    /// -1 = infinite (default)
-    /// <para/>
-    /// Otherwise should be >=1
+    /// Default:
+    /// - If <see cref="TriesLimit"/> is set: <see cref="ETriesLimitKind.Limited"/>
+    /// - Otherwise: <see cref="ETriesLimitKind.BasedOnConnectorInit"/>
     /// </summary>
-    public Int32 TriesLimit { get; init; } = -1;
+    public ETriesLimitKind TriesLimitKind { get; init; }
+    /// <summary>
+    /// If set, <see cref="TriesLimitKind"/> is <see cref="ETriesLimitKind.Limited"/>
+    /// <para/>
+    /// Can only be set to a positive value
+    /// </summary>
+    public Int32 TriesLimit { get; init; }
 }
 
 /// <summary>

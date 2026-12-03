@@ -24,7 +24,7 @@ using SunSharpUtils.UniversalBin;
 
 //TODO Maybe add statistics to RPC?
 // - A method to start a new thread, collecting calls and their durations
-// - Might as well build ProcessClient into that, because I'm only ever using it from WinSvcCommon.StartSocketListener anyway
+// - Might as well build ProcessConnectedClient into that, because I'm only ever using it from WinSvcCommon.StartSocketListener anyway
 // - Or maybe better add this to WinSvcCommon?
 
 namespace SunSharpUtils.DataStash.Generators;
@@ -79,7 +79,7 @@ internal class CodeGenerator : IIncrementalGenerator
                     {
                         var (method, auto_gen_attrib) = t;
 
-                        var ignore_errors_when_server_not_pingable = true;
+                        var ignore_errors_when_server_not_pingable = default(Boolean?);
                         auto_gen_attrib.UseAttribArgs(args =>
                         {
 
@@ -89,15 +89,17 @@ internal class CodeGenerator : IIncrementalGenerator
                         });
 
                         var blocking_attrib = method.GetAttributes().SingleOrDefault(a => a.AttributeClass?.Name == nameof(RpcApiBlockingAttribute));
+                        var blocking_tries_limit_kind = default(ETriesLimitKind?);
                         var blocking_tries_limit = default(Int32?);
                         blocking_attrib?.UseAttribArgs(args =>
                         {
 
+                            if (args.TryGetValue(nameof(RpcApiBlockingAttribute.TriesLimitKind), out var tries_limit_kind_const))
+                                blocking_tries_limit_kind = (ETriesLimitKind)tries_limit_kind_const.Value!;
+
                             if (args.TryGetValue(nameof(RpcApiBlockingAttribute.TriesLimit), out var tries_limit_const))
                             {
                                 blocking_tries_limit = (Int32)tries_limit_const.Value!;
-                                if (blocking_tries_limit is -1)
-                                    blocking_tries_limit = null;
                                 if (blocking_tries_limit < 1)
                                 {
                                     method.ReportOnAllDeclaringSyntax(
@@ -152,7 +154,40 @@ internal class CodeGenerator : IIncrementalGenerator
                         else
                         {
                             is_deferred = false;
-                            connect_extra_args_ctor = $"new() {{ TriesLimit = {blocking_tries_limit?.ToString() ?? "null"} }}";
+
+                            blocking_tries_limit_kind ??= blocking_tries_limit is null ? ETriesLimitKind.BasedOnConnectorInit : ETriesLimitKind.Limited;
+                            if (blocking_tries_limit_kind is ETriesLimitKind.Limited)
+                            {
+                                if (blocking_tries_limit is null)
+                                {
+                                    method.ReportOnAllDeclaringSyntax(
+                                        context,
+                                        id: "DS_RPC007",
+                                        title: "Invalid TriesLimit for RPC method",
+                                        messageFormat: "RPC method '{0}' has TriesLimitKind set to Limited but TriesLimit is not set",
+                                        DiagnosticSeverity.Error,
+                                        args: [method.Name]
+                                    );
+                                    blocking_tries_limit = 1;
+                                }
+                            }
+                            else
+                            {
+                                if (blocking_tries_limit is not null)
+                                {
+                                    method.ReportOnAllDeclaringSyntax(
+                                        context,
+                                        id: "DS_RPC007",
+                                        title: "Invalid TriesLimit for RPC method",
+                                        messageFormat: "RPC method '{0}' has TriesLimitKind set to {1} but TriesLimit is set to {2}, only null is allowed",
+                                        DiagnosticSeverity.Error,
+                                        args: [method.Name, blocking_tries_limit_kind, blocking_tries_limit]
+                                    );
+                                }
+                                blocking_tries_limit = -1;
+                            }
+
+                            connect_extra_args_ctor = $"new() {{ TriesLimitKind = {nameof(ETriesLimitKind)}.{blocking_tries_limit_kind}, TriesLimit = {blocking_tries_limit} }}";
                         }
 
                         if (method.Parameters is [.., var stream_callback_param, var read_cancel_token_param] && stream_callback_param.Type.TypeKind is TypeKind.Delegate)
@@ -558,7 +593,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                         gen *= "}";
                                     }, ", ");
                                     gen *= ")\", IgnoreErrorsWhenServerNotPingable = ";
-                                    gen *= method.IgnoreErrorsWhenServerNotPingable.ToString().ToLower();
+                                    gen *= method.IgnoreErrorsWhenServerNotPingable?.ToString().ToLower() ?? "null";
                                     gen *= ", ExtraCancelToken = ";
                                     gen *= extra_cancel_token_value;
                                     gen *= " }, ";
@@ -1571,7 +1606,7 @@ internal class CodeGenerator : IIncrementalGenerator
         {
             public required String Name { get; init; }
             public required String Accessibility { get; init; }
-            public required Boolean IgnoreErrorsWhenServerNotPingable { get; init; }
+            public required Boolean? IgnoreErrorsWhenServerNotPingable { get; init; }
             public required String ConnectExtraArgsCtor { get; init; }
         }
 

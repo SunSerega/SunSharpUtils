@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,11 +22,12 @@ namespace SunSharpUtils.DataStash;
 /// </summary>
 public sealed class RpcConnection : IDisposable
 {
-    private readonly Socket socket;
     private readonly CancellationToken cancel_token;
-    private readonly NetworkStream stream;
-    private readonly BinaryWriter socket_bw;
-    private readonly BinaryReader socket_br;
+    private readonly Func<Boolean> check_is_connected;
+    private readonly Func<TimeSpan> get_read_timeout;
+    private readonly Action close;
+    private readonly BinaryReader br;
+    private readonly BinaryWriter bw;
     private readonly String description;
     private Boolean had_error = false;
     private Boolean is_finished = false;
@@ -32,22 +35,57 @@ public sealed class RpcConnection : IDisposable
     /// </summary>
     public event Action? OnFinished = null;
 
-    /// <summary>
-    /// </summary>
-    public RpcConnection(Socket socket, String act_description, CancellationToken cancel_token)
+    private RpcConnection(Func<Boolean> check_is_connected, Func<TimeSpan> get_read_timeout, Action close, Stream read_stream, Stream write_stream, String conn_description, String act_description, CancellationToken cancel_token)
     {
-        this.socket = socket;
         this.cancel_token = cancel_token;
-        this.stream = new NetworkStream(socket);
-        this.socket_bw = new BinaryWriter(this.stream);
-        this.socket_br = new BinaryReader(this.stream);
-        this.description = $"{nameof(RpcConnection)}[{this.socket.LocalEndPoint} => {this.socket.RemoteEndPoint}]({act_description})";
-        this.socket.LingerState = new(true, 10); // Try to send any remaining data for 10 seconds before closing the socket
+        this.check_is_connected = check_is_connected;
+        this.get_read_timeout = get_read_timeout;
+        this.close = close;
+        this.br = new BinaryReader(read_stream);
+        this.bw = new BinaryWriter(write_stream);
+        this.description = $"{nameof(RpcConnection)}[{conn_description}]({act_description})";
     }
 
     /// <summary>
     /// </summary>
-    public Boolean IsConnected => this.socket.Connected;
+    public static RpcConnection FromSocket(Socket socket, String act_description, CancellationToken cancel_token)
+    {
+        socket.LingerState = new(true, 10); // Try to send any remaining data for 10 seconds before closing the socket
+        var stream = new NetworkStream(socket);
+        return new RpcConnection(
+            () => socket.Connected, () => TimeSpan.FromMilliseconds(socket.ReceiveTimeout), socket.Close,
+            stream, stream, conn_description: $"{socket.LocalEndPoint} => {socket.RemoteEndPoint}", act_description, cancel_token
+        );
+    }
+
+    /// <summary>
+    /// </summary>
+    public static RpcConnection FromStreams(String conn_description, Action close, Stream read_stream, Stream write_stream, String act_description, CancellationToken cancel_token)
+    {
+        return new RpcConnection(() => true, () => TimeSpan.FromSeconds(10), close, read_stream, write_stream, conn_description, act_description, cancel_token);
+    }
+
+    /// <summary>
+    /// </summary>
+    public static RpcConnection FromStdIo(String act_description, CancellationToken cancel_token)
+    {
+        var read_stream = Console.OpenStandardInput();
+        var write_stream = Console.OpenStandardOutput();
+        return FromStreams(conn_description: "This Process STD IO", write_stream.Close, read_stream, write_stream, act_description, cancel_token);
+    }
+
+    /// <summary>
+    /// </summary>
+    public static RpcConnection FromProcess(Process proc, String act_description, CancellationToken cancel_token)
+    {
+        var read_stream = proc.StandardOutput.BaseStream;
+        var write_stream = proc.StandardInput.BaseStream;
+        return FromStreams(conn_description: $"Process {proc.Id} STD IO", write_stream.Close, read_stream, write_stream, act_description, cancel_token);
+    }
+
+    /// <summary>
+    /// </summary>
+    public Boolean IsConnected => this.check_is_connected.Invoke();
 
     /// <summary>
     /// </summary>
@@ -134,8 +172,8 @@ public sealed class RpcConnection : IDisposable
 
         try
         {
-            mem.CopyTo(this.socket_bw.BaseStream);
-            this.socket_bw.Flush();
+            mem.CopyTo(this.bw.BaseStream);
+            this.bw.Flush();
         }
         catch
         {
@@ -152,8 +190,8 @@ public sealed class RpcConnection : IDisposable
             try
             {
                 using var linked_cts = CancellationTokenSource.CreateLinkedTokenSource(this.cancel_token, read_cancel_token);
-                linked_cts.CancelAfter(this.socket.ReceiveTimeout);
-                await this.stream.ReadExactlyAsync(new Memory<Byte>(kind_bytes), linked_cts.Token);
+                linked_cts.CancelAfter(this.get_read_timeout.Invoke());
+                await this.br.BaseStream.ReadExactlyAsync(new Memory<Byte>(kind_bytes), linked_cts.Token).AsTask().WaitAsync(linked_cts.Token);
             }
             catch (OperationCanceledException) when (!this.cancel_token.IsCancellationRequested && !read_cancel_token.IsCancellationRequested)
             {
@@ -168,7 +206,7 @@ public sealed class RpcConnection : IDisposable
             switch (kind)
             {
                 case EPacketKind.Finish:
-                    var error_message = this.socket_br.ReadNullableClass(br => br.ReadString());
+                    var error_message = this.br.ReadNullableClass(br => br.ReadString());
                     if (error_message is not null)
                     {
                         this.had_error = true;
@@ -177,7 +215,7 @@ public sealed class RpcConnection : IDisposable
                     on_finish.Invoke();
                     break;
                 case EPacketKind.Message:
-                    on_message.Invoke(this.socket_br, this.cancel_token);
+                    on_message.Invoke(this.br, this.cancel_token);
                     break;
                 default:
                     throw new NotImplementedException($"{this}: Unknown packet kind: {kind}");
@@ -201,10 +239,15 @@ public sealed class RpcConnection : IDisposable
                 Err.HandleDuring(on_finished);
             if (this.had_error)
                 return;
-            this.Write(EPacketKind.Finish, (bw, _) =>
+
+            Err.TryCatch(() =>
             {
-                bw.WriteNullableClass(error_message, (bw, error_message) => bw.Write(error_message));
-            });
+                this.Write(EPacketKind.Finish, (bw, _) =>
+                {
+                    bw.WriteNullableClass(error_message, (bw, error_message) => bw.Write(error_message));
+                });
+            }, out var finish_write_ex);
+
             if (error_message is null)
             {
                 try
@@ -216,10 +259,14 @@ public sealed class RpcConnection : IDisposable
                     // Don't report this
                 }
             }
+
+            // Only executed if the read didn't throw RpcConnectionReturnedErrorException
+            if (finish_write_ex is not null)
+                ExceptionDispatchInfo.Capture(finish_write_ex).Throw();
         }
         finally
         {
-            Err.HandleDuring(this.socket.Close);
+            Err.HandleDuring(this.close);
         }
     }
 

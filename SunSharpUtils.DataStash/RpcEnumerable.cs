@@ -16,6 +16,10 @@ namespace SunSharpUtils.DataStash;
 #pragma warning disable CS0436 // Type conflicts with imported type
 #pragma warning restore IDE0079 // Remove unnecessary suppression
 
+//TODO While RpcEnumerable on client is receiving messages, the reverse direction is unused
+// - I can add another class, that is able to send messages back to the server
+// - It should be strongly typed (generic) and separate from basic RpcEnumerable, so that client and server have no choice but to agree on the signature
+
 internal static class RpcEnumerable
 {
 
