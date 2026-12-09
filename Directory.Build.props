@@ -10,8 +10,8 @@
 		<SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
 		
 		<Nullable>enable</Nullable>
-        <!-- Requires net11, but analyzer runs under VS, which is still net10. I should really separate target net versions... -->
-        <!--<Features>$(Features);runtime-async=on</Features>-->
+		<!-- Requires net11, but analyzer runs under VS, which is still net10. I should really separate target net versions... -->
+		<!--<Features>$(Features);runtime-async=on</Features>-->
 		
 		<!--<NoWarn>$(NoWarn);1701;1702;CA1416</NoWarn>-->
 		

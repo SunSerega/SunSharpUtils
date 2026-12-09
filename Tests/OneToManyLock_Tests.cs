@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Windows;
@@ -18,6 +19,9 @@ public class OneToManyLock_Tests
     [TestMethod]
     public void VisualStressTest()
     {
+        var errors = new ConcurrentBag<Exception>();
+        var err_handler = new Err.InitedHandler(errors.Add);
+
         var l = new OneToManyLock();
 
         var one_priority = true;
@@ -161,6 +165,9 @@ public class OneToManyLock_Tests
 
         Dispatcher.FromThread(win_thr).InvokeShutdown();
         win_thr.Join();
+
+        if (!errors.IsEmpty)
+            throw new AggregateException(errors);
     }
 
 }

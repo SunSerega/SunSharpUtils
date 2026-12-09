@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.ServiceProcess;
 using System.Threading;
+using System.Threading.Tasks;
 
 using SunSharpUtils.Ext.Linq;
 using SunSharpUtils.Logs;
@@ -21,7 +22,7 @@ public static class WinSvcCommon
     /// <summary>
     /// Initializes
     /// </summary>
-    public static void Init(SimpleSunService svc, Err.DelegateStore? err_init = null, Prompt.DelegateStore? prompt_init = null)
+    public static void Init(SimpleSunService svc, Err.InitConfig? err_init = null, Prompt.DelegateStore? prompt_init = null)
     {
         Environment.CurrentDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? throw new InvalidOperationException();
 
@@ -70,7 +71,7 @@ public static class WinSvcCommon
         /// <summary>
         /// Handler that would be launched in a new thread for each new client
         /// </summary>
-        public required Action<Socket> OnClient { get; init; }
+        public required Func<Socket, Task> OnClient { get; init; }
 
         /// <summary>
         /// Default: 1 minute
@@ -117,12 +118,11 @@ public static class WinSvcCommon
                             {
                                 try
                                 {
-                                    config.OnClient(client_socket);
+                                    config.OnClient.Invoke(client_socket).GetAwaiter().GetResult();
                                 }
                                 catch (Exception ex)
                                 {
-                                    Err.Handle($"Error handling client connected to {ep} from {remote_ep}");
-                                    Err.Handle(ex);
+                                    Err.Handle($"Error handling client connected to {ep} from {remote_ep}\n{ex}");
                                     Err.HandleDuring(client_socket.Close);
                                 }
                             })

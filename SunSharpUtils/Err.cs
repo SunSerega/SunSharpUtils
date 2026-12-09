@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
 
 namespace SunSharpUtils;
 
@@ -20,55 +21,119 @@ public sealed class MessageException(String message) : Exception(message)
 /// </summary>
 public static class Err
 {
+
+    #region InitedHandler
+
     /// <summary>
     /// </summary>
-    public readonly record struct DelegateStore
+    public sealed class InitedHandler(Action<Exception> handle)
+    {
+        private readonly Action<Exception> handle = handle;
+
+        #region Handle
+
+        /// <summary>
+        /// Invokes the handle callback, set on init
+        /// </summary>
+        public void Handle(Exception e) =>
+            this.handle.Invoke(e);
+
+        /// <summary>
+        /// Passes MessageException to handler
+        /// </summary>
+        public void Handle(String message) =>
+            this.Handle(new MessageException(message));
+
+        #endregion
+
+        #region HandleDuring
+
+        /// <summary>
+        /// Executes body action, using <see cref="Handle(Exception)"/> to handle any exception
+        /// </summary>
+        /// <param name="body"></param>
+        public void HandleDuring(Action body)
+        {
+            try
+            {
+                body.Invoke();
+            }
+            catch (Exception e)
+            {
+                this.Handle(e);
+            }
+        }
+
+        /// <inheritdoc cref="HandleDuring(Action)"/>
+        public async Task HandleDuringAsync(Func<Task> body)
+        {
+            try
+            {
+                await body.Invoke();
+            }
+            catch (Exception e)
+            {
+                this.Handle(e);
+            }
+        }
+
+        #endregion
+
+    }
+
+    #endregion
+
+    #region Global init
+
+    /// <summary>
+    /// </summary>
+    public readonly record struct InitConfig
     {
         /// <summary>
         /// Error handler
         /// </summary>
         public required Action<Exception> Handle { get; init; }
     }
-    private static DelegateStore? delegate_store = null;
-    private static DelegateStore D => delegate_store ?? throw new InvalidOperationException("Err.Init() not called");
 
     /// <summary>
     /// </summary>
-    public static void Init(DelegateStore delegate_store)
+    public static InitedHandler? DefaultHandler { get; private set; }
+    /// <summary>
+    /// </summary>
+    public static InitedHandler DefaultHandlerOrThrow => DefaultHandler ?? throw new InvalidOperationException("Err.Init() not called");
+
+    /// <summary>
+    /// </summary>
+    public static void Init(InitConfig config)
     {
-        if (Err.delegate_store is not null)
+        if (DefaultHandler is not null)
             throw new InvalidOperationException("Err.Init() called twice");
-        Err.delegate_store = delegate_store;
+        DefaultHandler = new InitedHandler(config.Handle);
     }
 
-    /// <summary>
-    /// </summary>
-    /// <param name="e"></param>
-    /// <exception cref="Exception"></exception>
-    public static void Handle(Exception e) => D.Handle(e);
+    #endregion
 
-    /// <summary>
-    /// Passes MessageException to handler
-    /// </summary>
-    /// <param name="message"></param>
+    #region Static forward
+
+    /// <inheritdoc cref="InitedHandler.Handle(Exception)"/>
+    public static void Handle(Exception e) =>
+        DefaultHandlerOrThrow.Handle(e);
+
+    /// <inheritdoc cref="InitedHandler.Handle(String)"/>
     public static void Handle(String message) =>
-        Handle(new MessageException(message));
+        DefaultHandlerOrThrow.Handle(message);
 
-    /// <summary>
-    /// Executes body action, using <see cref="Handle(Exception)"/> to handle any exception
-    /// </summary>
-    /// <param name="body"></param>
-    public static void HandleDuring(Action body)
-    {
-        try
-        {
-            body();
-        }
-        catch (Exception e)
-        {
-            Handle(e);
-        }
-    }
+    /// <inheritdoc cref="InitedHandler.HandleDuring(Action)"/>
+    public static void HandleDuring(Action body) =>
+        DefaultHandlerOrThrow.HandleDuring(body);
+
+    /// <inheritdoc cref="InitedHandler.HandleDuringAsync(Func{Task})"/>
+    public static async Task HandleDuringAsync(Func<Task> body) =>
+        await DefaultHandlerOrThrow.HandleDuringAsync(body);
+
+    #endregion
+
+    #region TryCatch
 
     /// <summary>
     /// Tries to execute the body function and catches any exception
@@ -92,14 +157,16 @@ public static class Err
     public static Boolean TryCatch(Action body, [NotNullWhen(false)] out Exception? exception, Predicate<Exception>? filter = null) =>
         Err<Exception>.TryCatch(body, out exception, filter);
 
+    #endregion
+
 }
 
-/// <summary>
-/// Centralized error handling
-/// </summary>
+/// <inheritdoc cref="Err"/>
 public static class Err<TException>
     where TException : Exception
 {
+
+    #region TryCatch
 
     /// <summary>
     /// Tries to execute the body function and catches a specific exception type
@@ -147,5 +214,7 @@ public static class Err<TException>
             return false;
         }
     }
+
+    #endregion
 
 }

@@ -1,4 +1,4 @@
-﻿namespace SunSharpUtils.DataStash;
+﻿namespace SunSharpUtils.DataStash.Exceptions;
 
 /// <summary>
 /// </summary>

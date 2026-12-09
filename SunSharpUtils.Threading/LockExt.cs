@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace SunSharpUtils.Threading;
 
@@ -9,6 +10,8 @@ namespace SunSharpUtils.Threading;
 /// </summary>
 public static class LockExt
 {
+
+    #region Lock
 
     /// <summary>
     /// Enters a lock and returns a nullable scope object
@@ -54,5 +57,51 @@ public static class LockExt
         }
 
     }
+
+    #endregion
+
+    #region SemaphoreSlim
+
+    /// <summary>
+    /// Waits and locks the semaphore
+    /// <para/>
+    /// Returns an IDisposable that will release the semaphore
+    /// </summary>
+    public static async Task<SemaphoreSlimScope> EnterScope(this SemaphoreSlim semaphore, CancellationToken cancel_token)
+    {
+        await semaphore.WaitAsync(cancel_token);
+        return new SemaphoreSlimScope(semaphore);
+    }
+
+    /// <summary>
+    /// Tries to lock the semaphore immediately, without waiting
+    /// <para/>
+    /// Returns an IDisposable that will release the semaphore, or null if the semaphore could not be entered
+    /// </summary>
+    public static async Task<SemaphoreSlimScope?> TryEnterScope(this SemaphoreSlim semaphore)
+    {
+        if (!await semaphore.WaitAsync(0))
+            return null;
+        return new SemaphoreSlimScope(semaphore);
+    }
+
+    /// <summary>
+    /// </summary>
+    public sealed class SemaphoreSlimScope(SemaphoreSlim semaphore) : IDisposable
+    {
+        private readonly SemaphoreSlim semaphore = semaphore;
+        private Boolean disposed = false;
+        /// <summary>
+        /// </summary>
+        public void Dispose()
+        {
+            if (this.disposed)
+                return;
+            this.semaphore.Release();
+            this.disposed = true;
+        }
+    }
+
+    #endregion
 
 }

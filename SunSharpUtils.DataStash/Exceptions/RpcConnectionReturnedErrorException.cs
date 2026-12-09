@@ -6,9 +6,9 @@
 #pragma warning disable CS0436 // Type conflicts with imported type
 #pragma warning restore IDE0079 // Remove unnecessary suppression
 
-namespace SunSharpUtils.DataStash;
+namespace SunSharpUtils.DataStash.Exceptions;
 
 /// <summary>
 /// </summary>
-public sealed class RpcConnectionReturnedErrorException(RpcConnection connection, String error_message)
-    : Exception($"{connection}: Error from remote: {error_message}"), IRpcConnectionNonRetryableException;
+public sealed class RpcConnectionReturnedErrorException(RpcConnection connection, String remote_error_message)
+    : Exception($"{connection}: Error from remote: {remote_error_message}"), IRpcConnectionNonRetryableException;

@@ -21,7 +21,7 @@ public static class WPFCommon
     {
         public required Application App { get; init; }
         //public required Window Window { get; init; }
-        public Err.DelegateStore? ErrInit { get; init; } = null;
+        public Err.InitConfig? ErrInit { get; init; } = null;
         public Prompt.DelegateStore? PromptInit { get; init; } = null;
     }
 #pragma warning restore CS1591 // Missing XML comment for publicly visible type or member

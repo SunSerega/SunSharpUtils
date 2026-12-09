@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 using Microsoft.Win32.SafeHandles;
 
@@ -26,7 +27,7 @@ public static class RunAsUser
     /// <param name="act"></param>
     /// <exception cref="Win32Exception"></exception>
     /// <exception cref="InvalidOperationException"></exception>
-    public static void UseCurrentUserTokens(Action<UserToken[]> act)
+    public static async Task UseCurrentUserTokens(Func<UserToken[], Task> act)
     {
 
         if (!WinApi.WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out var pSessionInfo, out var pCount))
@@ -84,15 +85,14 @@ public static class RunAsUser
             user_tokens.Add(new(primary_token));
         }
 
-        act.Invoke(user_tokens.ToArray());
+        await act.Invoke(user_tokens.ToArray());
     }
 
-    /// <summary>Represents configuration for starting a process.
+    /// <summary>
     /// </summary>
     public readonly struct StartProcessConfig()
     {
         /// <summary>
-        /// Gets or initializes the full file path to the executable.
         /// </summary>
         public String? ExeFullFilePath { get; init; } = null;
         /// <summary>
@@ -485,6 +485,7 @@ public static class RunAsUser
 
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct PROCESS_INFORMATION
         {
             public IntPtr hProcess;
@@ -493,6 +494,7 @@ public static class RunAsUser
             public UInt32 dwThreadId;
         }
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct SECURITY_ATTRIBUTES()
         {
             public UInt32 nLength = (UInt32)Marshal.SizeOf<SECURITY_ATTRIBUTES>();

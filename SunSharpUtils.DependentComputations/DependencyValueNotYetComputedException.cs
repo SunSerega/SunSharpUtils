@@ -3,7 +3,7 @@
 namespace SunSharpUtils.DependentComputations;
 
 /// <summary>
-/// Exception thrown from <see cref="DependentValueGroup.ValueComputingContext.Use{TDep}(SunSharpUtils.DependentComputations.DependentValueSource{TDep}, SunSharpUtils.DependentComputations.EDependencyValueMissingRequirementStrategy?)"/>
+/// Exception thrown from <see cref="DependentValueGroup.ValueComputingContext.Use{TDep}(DependentValueSource{TDep}, SunSharpUtils.DependentComputations.EDependencyValueMissingRequirementStrategy?)"/>
 /// when the dependent value has not been computed yet, and the missing requirement strategy is <see cref="EDependencyValueMissingRequirementStrategy.Throw"/>
 /// </summary>
 /// <param name="dep_value"></param>

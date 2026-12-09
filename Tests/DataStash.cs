@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 using SunSharpUtils.DataStash;
 using SunSharpUtils.UniversalBin;
@@ -237,7 +238,7 @@ internal sealed partial class ExampleDataStash(String states_dir, CancellationTo
                 this.OrderedChildren.Add(c);
             }
 
-            public void CloseContents() { }
+            public async Task CloseContents(CancellationToken cancel_token) { }
 
             public FileData.A ConvertToFileData() => new()
             {

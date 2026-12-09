@@ -66,7 +66,7 @@ public static class BinExt
 
     /// <summary>
     /// </summary>
-    public static void WriteNullableStruct<T>(this BinaryWriter bw, T? val_or_null, Action<BinaryWriter, T> write_val)
+    public static void WriteNullable<T>(this BinaryWriter bw, T? val_or_null, Action<BinaryWriter, T> write_val)
         where T : struct
     {
         if (val_or_null is T val)
@@ -91,7 +91,7 @@ public static class BinExt
 
     /// <summary>
     /// </summary>
-    public static void WriteNullableClass<T>(this BinaryWriter bw, T? val_or_null, Action<BinaryWriter, T> write_val)
+    public static void WriteNullable<T>(this BinaryWriter bw, T? val_or_null, Action<BinaryWriter, T> write_val)
         where T : class
     {
         if (val_or_null is T val)

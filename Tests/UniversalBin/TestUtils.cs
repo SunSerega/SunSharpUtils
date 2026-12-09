@@ -19,12 +19,14 @@ internal static class TestUtils
         read_func ??= br => br.ReadData<T>();
         to_string ??= v => v.ToString();
         eq_comp ??= EqualityComparer<T>.Default;
+
         var mem = new MemoryStream();
         var bw = new BinaryWriter(mem);
         write_func.Invoke(bw);
         mem.Position = 0;
         var br = new BinaryReader(mem);
         var result = read_func.Invoke(br);
+
         if (mem.Position != mem.Length || !eq_comp.Equals(value, result) || !extra_check.Invoke(value, result))
             Assert.Fail($"Default type {typeof(T)} didn't serialize/deserialize correctly: ({mem.Position}/{mem.Length} bytes read) {to_string.Invoke(value)} => {to_string.Invoke(result)}");
     }

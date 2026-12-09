@@ -48,7 +48,8 @@ public class Custom
         public required String A { get; init; }
         public required Int32 B { get; init; }
 
-        static Func<(UniversalBinaryAdapter<Test2CustomType>.SaverDelegate saver, UniversalBinaryAdapter<Test2CustomType>.LoaderDelegate loader)> ISerializableDataWithDeps<Test2CustomType>.DefineSaverAndLoader(UniversalBinaryAdapter.LambdaWithDeps<Test2CustomType>.InitContext context)
+        static Func<(UniversalBinaryAdapter<Test2CustomType>.SaverDelegate saver, UniversalBinaryAdapter<Test2CustomType>.LoaderDelegate loader)> ISerializableDataWithDeps<Test2CustomType>.DefineSaverAndLoader(
+            UniversalBinaryAdapter.LambdaWithDeps<Test2CustomType>.InitContext context)
         {
             var get_a_adapter = context.AddDependency<String>();
             var get_b_adapter = context.AddDependency<Int32>();

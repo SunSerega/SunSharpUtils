@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace SunSharpUtils.DataStash;
 
@@ -8,12 +9,24 @@ namespace SunSharpUtils.DataStash;
 #pragma warning restore IDE0079 // Remove unnecessary suppression
 
 /// <summary>
+/// Marks an interface as a fake template for RPC API
+/// <para/>
+/// The type containing this interface will become RPC container
+/// <para/>
+/// This interface must be called "I" and be set to private
+/// <para/>
+/// RPC container type can be static or non-static, but must always be partial
+/// </summary>
+[AttributeUsage(AttributeTargets.Interface, AllowMultiple = false, Inherited = false)]
+public class RpcApiAttribute : Attribute;
+
+/// <summary>
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
-public class RpcApiAttribute : Attribute
+public class RpcMethodAttribute : Attribute
 {
     /// <summary>
-    /// Ignored errors will not count towards the <see cref="RpcApiBlockingAttribute.TriesLimit"/> or <see cref="RpcApiDeferredAttribute.MinInitialConnectErrorCountBeforeReport"/>
+    /// Ignored errors will not count towards the <see cref="RpcMethodBlockingAttribute.TriesLimit"/> or <see cref="RpcMethodDeferredAttribute.MinInitialConnectErrorCountBeforeReport"/>
     /// <para/>
     /// Default: based on the <see cref="RpcClientConnector"/> init (sockets: true, std-io: false)
     /// </summary>
@@ -23,23 +36,32 @@ public class RpcApiAttribute : Attribute
 /// <summary>
 /// Methods with this attribute will block until the server has finished sending all the data
 /// <para/>
-/// Assumed for methods that do not use <see cref="RpcEnumerable{T}"/>
+/// Assumed for methods that do not use <see cref="RpcStreamedBinding"/>, if <see cref="RpcMethodDeferredAttribute"/> is not present
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
-public class RpcApiBlockingAttribute : Attribute
+public class RpcMethodBlockingAttribute : Attribute
 {
     /// <summary>
     /// Default:
-    /// - If <see cref="TriesLimit"/> is set: <see cref="ETriesLimitKind.Limited"/>
-    /// - Otherwise: <see cref="ETriesLimitKind.BasedOnConnectorInit"/>
+    /// - If <see cref="TriesLimit"/> is set: <see cref="ERpcTriesLimitKind.Limited"/>
+    /// - Otherwise: <see cref="ERpcTriesLimitKind.BasedOnConnectorInit"/>
     /// </summary>
-    public ETriesLimitKind TriesLimitKind { get; init; }
+    public ERpcTriesLimitKind TriesLimitKind { get; init; }
     /// <summary>
-    /// If set, <see cref="TriesLimitKind"/> is <see cref="ETriesLimitKind.Limited"/>
+    /// If set, <see cref="TriesLimitKind"/> is <see cref="ERpcTriesLimitKind.Limited"/>
     /// <para/>
     /// Can only be set to a positive value
     /// </summary>
     public Int32 TriesLimit { get; init; }
+    /// <summary>
+    /// The type of the final result the client's callback will return, containing processed data from the server
+    /// <para/>
+    /// Only valid in combination with either:<br/>
+    /// - <see cref="RpcMethodNestedAttribute"/><br/>
+    /// - <see cref="RpcMethodSplitChannelsAttribute"/> with <see cref="RpcMethodSplitChannelsAttribute.TypeStC"/> set
+    /// </summary>
+    [DisallowNull]
+    public Type? StreamingReturnType { get; init; }
 }
 
 /// <summary>
@@ -47,10 +69,10 @@ public class RpcApiBlockingAttribute : Attribute
 /// <para/>
 /// Not valid for:<br/>
 /// - Methods with non-void return type<br/>
-/// - Methods that do not use <see cref="RpcEnumerable{T}"/>
+/// - Methods that do NOT use <see cref="RpcStreamedBinding"/>
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
-public class RpcApiDeferredAttribute : Attribute
+public class RpcMethodDeferredAttribute : Attribute
 {
     /// <summary>
     /// Must be >=1
@@ -62,4 +84,48 @@ public class RpcApiDeferredAttribute : Attribute
     /// Retries will continue regardless, until the cancel token throws
     /// </summary>
     public required Int32 MinInitialConnectErrorCountBeforeReport { get; init; }
+}
+
+/// <summary>
+/// Marks RPC method to keep the socket open and let client make arbitrary calls to a nested RPC container
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+public class RpcMethodNestedAttribute : Attribute
+{
+    /// <summary>
+    /// Type of nested RPC container type
+    /// </summary>
+    public required Type Container { get; init; }
+}
+
+/// <summary>
+/// Marks RPC method to keep the socket open and split read/write channels, allowing continuous comms for arbitrarily long time
+/// <para/>
+/// At least <see cref="TypeStC"/> or <see cref="TypeCtS"/> must be set
+/// <para/>
+/// If, for any of the 2 channels, UsePersistentSource is not set - <see cref="RpcStreamedBinding.SplitChannels.ChannelWrite{T}.SendPing()"/> needs to be called manually during long waits
+/// <br/>
+/// Otherwise, the persistent source has its own ping config, shared between all clients subscribed to it
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+public class RpcMethodSplitChannelsAttribute : Attribute
+{
+    /// <summary>
+    /// Type of item the server will send to the client
+    /// </summary>
+    [DisallowNull]
+    public Type? TypeStC { get; init; }
+    /// <summary>
+    /// If the to true, the server-created items will be provided as a persistent source object, rather than individually
+    /// </summary>
+    public Boolean UsePersistentSourceStC { get; init; }
+    /// <summary>
+    /// Type of item the client will send to the server
+    /// </summary>
+    [DisallowNull]
+    public Type? TypeCtS { get; init; }
+    /// <summary>
+    /// If the to true, the client-created items will be provided as a persistent source object, rather than individually
+    /// </summary>
+    public Boolean UsePersistentSourceCtS { get; init; }
 }

@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 
 using SunSharpUtils.Ext.Array;
 using SunSharpUtils.Ext.Bin;
@@ -782,7 +783,7 @@ public abstract class DataStash<TDataStash, TTypedContent>
     {
         /// <summary>
         /// </summary>
-        public void CloseContents();
+        public Task CloseContents(CancellationToken cancel_token);
         /// <summary>
         /// </summary>
         public Boolean IsOpen { get; set; }

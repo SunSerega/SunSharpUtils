@@ -500,12 +500,16 @@ public static class UniversalBinaryAdapter
                             throw new InvalidOperationException($"[{nameof(AbstractDataAttribute)}] Expected implementation type {t_impl} has to be assignable to variables of base type {typeof(T)}");
                         type_to_index.Add(t_impl, i);
                     }
-                    Int32 GetTypeIndexToSave(T value)
+                    static Delegate Create_GetTypeIndex(Dictionary<Type, Int32> type_to_index)
                     {
-                        var t = value.GetType();
-                        if (!type_to_index.TryGetValue(t, out var result))
-                            throw new InvalidOperationException($"[{nameof(AbstractDataAttribute)}] Cannot save value ({value}) of type {t} as implementation of {typeof(T)} because it is not defined in the list of expected implementations");
-                        return result;
+                        Int32 GetTypeIndex(T value)
+                        {
+                            var t = value.GetType();
+                            if (!type_to_index.TryGetValue(t, out var result))
+                                throw new InvalidOperationException($"[{nameof(AbstractDataAttribute)}] Cannot save value ({value}) of type {t} as implementation of {typeof(T)} because it is not defined in the list of expected implementations");
+                            return result;
+                        }
+                        return GetTypeIndex;
                     }
 
                     var e_saver_lines = new List<Expression>();
@@ -513,11 +517,11 @@ public static class UniversalBinaryAdapter
 
                     var v_type_ind = Expression.Variable(typeof(Int32), "type_index");
                     {
-                        Delegate d_GetTypeIndexToSave = GetTypeIndexToSave;
+                        Delegate d_GetTypeIndex = Create_GetTypeIndex(type_to_index);
                         e_saver_lines.Add(
                             Expression.Assign(
                                 left: v_type_ind,
-                                right: Expression.Call(Expression.Constant(d_GetTypeIndexToSave.Target), d_GetTypeIndexToSave.Method, p_value)
+                                right: Expression.Invoke(Expression.Constant(d_GetTypeIndex), p_value)
                             )
                         );
                         e_saver_lines.Add(

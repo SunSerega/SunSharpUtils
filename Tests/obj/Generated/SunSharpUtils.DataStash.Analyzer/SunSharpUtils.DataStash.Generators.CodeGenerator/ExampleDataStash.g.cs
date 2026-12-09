@@ -1,6 +1,8 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 
@@ -78,7 +80,7 @@ internal partial class ExampleDataStash
 		}
 	}
 
-	public void CloseA(string key)
+	public async Task CloseA(string key, CancellationToken cancel_token)
 	{
 		var model = this.PendingCollectOne<Tests.ExampleDataStash.TypedContent.A>($"Searching model A[{key}] for closing", (content, [MaybeNullWhen(false)] out result) => content.TryGetModelByKey(key, out result));
 		if (!model.IsOpen)
@@ -88,7 +90,7 @@ internal partial class ExampleDataStash
 		}
 		model.CommonInfo.Location.CloseBlock();
 		model.IsOpen = false;
-		model.CloseContents();
+		await model.CloseContents(cancel_token);
 	}
 
 	public string[] SyncAllOpenA(string[] producer_side_keys)
