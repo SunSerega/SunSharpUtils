@@ -120,11 +120,14 @@ public class Rpc
                 var current_value = default(Int32?);
                 return new()
                 {
-                    OnSet = async (x, _) => current_value = x,
-                    OnGet = async _ =>
+                    NestedConfig = new()
                     {
-                        received_nested_get = true;
-                        return current_value ?? throw new InvalidOperationException("Value not set yet");
+                        OnSet = async (x, _) => current_value = x,
+                        OnGet = async _ =>
+                        {
+                            received_nested_get = true;
+                            return current_value ?? throw new InvalidOperationException("Value not set yet");
+                        },
                     },
                 };
             },
@@ -169,20 +172,26 @@ public class Rpc
                 received_lvl0_method = true;
                 return new()
                 {
-                    OnNest = async _ =>
+                    NestedConfig = new()
                     {
-                        var lvl1_i = received_lvl1_methods += 1;
-                        var current_value = default(Int32?);
-                        return new()
+                        OnNest = async _ =>
                         {
-                            OnSet = async (x, _) => current_value = x,
-                            OnGet = async _ =>
+                            var lvl1_i = received_lvl1_methods += 1;
+                            var current_value = default(Int32?);
+                            return new()
                             {
-                                Assert.AreEqual(received_lvl2_gets+1, lvl1_i, "Lvl2 OnGet called out of order");
-                                received_lvl2_gets += 1;
-                                return current_value ?? throw new InvalidOperationException("Value not set yet");
-                            },
-                        };
+                                NestedConfig = new()
+                                {
+                                    OnSet = async (x, _) => current_value = x,
+                                    OnGet = async _ =>
+                                    {
+                                        Assert.AreEqual(received_lvl2_gets+1, lvl1_i, "Lvl2 OnGet called out of order");
+                                        received_lvl2_gets += 1;
+                                        return current_value ?? throw new InvalidOperationException("Value not set yet");
+                                    },
+                                },
+                            };
+                        },
                     },
                 };
             },
@@ -236,7 +245,10 @@ public class Rpc
                     await source.Close(ex: null, cancel_token: default);
                 });
                 received_method = true;
-                return source;
+                return new()
+                {
+                    PersistentSource = source,
+                };
             },
         });
         Assert.IsTrue(received_method, "OnMethod did not fire");
@@ -288,7 +300,11 @@ public class Rpc
                     await source.Close(ex: null, cancel_token: default);
                 });
                 received_method = true;
-                return (len, source);
+                return new()
+                {
+                    InitialAnswer = len,
+                    PersistentSource = source,
+                };
             },
         });
         Assert.IsTrue(received_method, "OnMethod did not fire");
@@ -329,7 +345,10 @@ public class Rpc
                     await source.Close(ex: null, cancel_token: default);
                 });
                 received_method = true;
-                return source;
+                return new()
+                {
+                    PersistentSource = source,
+                };
             },
         });
         Assert.IsTrue(received_method, "OnMethod did not fire");
@@ -354,16 +373,19 @@ public class Rpc
             OnMethodStreamed4Reverse = async (x, _) =>
             {
                 received_method = true;
-                async Task HandleClientItems(RpcStreamedBinding.SplitChannels.ChannelRead<Int32> read_channel)
+                return new()
                 {
-                    await foreach (var item in read_channel.ReadItemsAsync())
+                    InitialAnswer = x,
+                    ChannelsHandler = async channels =>
                     {
-                        Assert.IsFalse(received_client_item);
-                        received_client_item = true;
-                        Assert.AreEqual(456, item);
-                    }
-                }
-                return (x, HandleClientItems);
+                        await foreach (var item in channels.Read.ReadItemsAsync())
+                        {
+                            Assert.IsFalse(received_client_item);
+                            received_client_item = true;
+                            Assert.AreEqual(456, item);
+                        }
+                    },
+                };
             },
         });
         Assert.IsTrue(received_method, "OnMethod did not fire");
@@ -412,12 +434,16 @@ public class Rpc
                     await source.Close(ex: null, cancel_token: default);
                 });
                 received_method = true;
-                async Task HandleClientItems(RpcStreamedBinding.SplitChannels.ChannelRead<Int32> read_channel)
+                return new()
                 {
-                    await foreach (var item in read_channel.ReadItemsAsync())
-                        server_received_items.Add(item);
-                }
-                return (123, source, HandleClientItems);
+                    InitialAnswer = 123,
+                    PersistentSource = source,
+                    ChannelsHandler = async channels =>
+                    {
+                        await foreach (var item in channels.Read.ReadItemsAsync())
+                            server_received_items.Add(item);
+                    },
+                };
             },
         });
         Assert.IsTrue(received_method, "OnMethod did not fire");

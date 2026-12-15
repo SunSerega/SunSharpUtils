@@ -42,25 +42,65 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 		public delegate Task<int> Method3ExpectedExceptionHandler(IRpcConnectionInfo connection_info);
 		public required Method3ExpectedExceptionHandler OnMethod3ExpectedException { get; init; }
 
-		public delegate Task<Tests.ExampleRpcApi.NestedCont1.ProcessClientConfig> MethodNested1Handler(IRpcConnectionInfo connection_info);
+		public readonly struct MethodNested1_ServerResponse
+		{
+			public required Tests.ExampleRpcApi.NestedCont1.ProcessClientConfig NestedConfig { get; init; }
+		}
+		public delegate Task<MethodNested1_ServerResponse> MethodNested1Handler(IRpcConnectionInfo connection_info);
 		public required MethodNested1Handler OnMethodNested1 { get; init; }
 
-		public delegate Task<Tests.ExampleRpcApi.NestedCont2.ProcessClientConfig> MethodNested2Handler(IRpcConnectionInfo connection_info);
+		public readonly struct MethodNested2_ServerResponse
+		{
+			public required Tests.ExampleRpcApi.NestedCont2.ProcessClientConfig NestedConfig { get; init; }
+		}
+		public delegate Task<MethodNested2_ServerResponse> MethodNested2Handler(IRpcConnectionInfo connection_info);
 		public required MethodNested2Handler OnMethodNested2 { get; init; }
 
-		public delegate Task<RpcStreamedBinding.SplitChannels.PersistentSource<int>> MethodStreamed1DeferredHandler(int input, IRpcConnectionInfo connection_info);
+		public readonly struct MethodStreamed1Deferred_ServerResponse
+		{
+			public required RpcStreamedBinding.SplitChannels.PersistentSource<int> PersistentSource { get; init; }
+		}
+		public delegate Task<MethodStreamed1Deferred_ServerResponse> MethodStreamed1DeferredHandler(int input, IRpcConnectionInfo connection_info);
 		public required MethodStreamed1DeferredHandler OnMethodStreamed1Deferred { get; init; }
 
-		public delegate Task<(int, RpcStreamedBinding.SplitChannels.PersistentSource<int>)> MethodStreamed2DeferredHandler(IRpcConnectionInfo connection_info);
+		public readonly struct MethodStreamed2Deferred_ServerResponse
+		{
+			public required int InitialAnswer { get; init; }
+			public required RpcStreamedBinding.SplitChannels.PersistentSource<int> PersistentSource { get; init; }
+		}
+		public delegate Task<MethodStreamed2Deferred_ServerResponse> MethodStreamed2DeferredHandler(IRpcConnectionInfo connection_info);
 		public required MethodStreamed2DeferredHandler OnMethodStreamed2Deferred { get; init; }
 
-		public delegate Task<RpcStreamedBinding.SplitChannels.PersistentSource<int>> MethodStreamed3BlockingHandler(int input, IRpcConnectionInfo connection_info);
+		public readonly struct MethodStreamed3Blocking_ServerResponse
+		{
+			public required RpcStreamedBinding.SplitChannels.PersistentSource<int> PersistentSource { get; init; }
+		}
+		public delegate Task<MethodStreamed3Blocking_ServerResponse> MethodStreamed3BlockingHandler(int input, IRpcConnectionInfo connection_info);
 		public required MethodStreamed3BlockingHandler OnMethodStreamed3Blocking { get; init; }
 
-		public delegate Task<(int, Func<RpcStreamedBinding.SplitChannels.ChannelRead<int>, Task>)> MethodStreamed4ReverseHandler(int input, IRpcConnectionInfo connection_info);
+		public readonly struct MethodStreamed4Reverse_ServerResponse
+		{
+			public required int InitialAnswer { get; init; }
+			public readonly struct ChannelsWrapper
+			{
+				public required RpcStreamedBinding.SplitChannels.ChannelRead<int> Read { get; init; }
+			}
+			public required Func<ChannelsWrapper, Task> ChannelsHandler { get; init; }
+		}
+		public delegate Task<MethodStreamed4Reverse_ServerResponse> MethodStreamed4ReverseHandler(int input, IRpcConnectionInfo connection_info);
 		public required MethodStreamed4ReverseHandler OnMethodStreamed4Reverse { get; init; }
 
-		public delegate Task<(int, RpcStreamedBinding.SplitChannels.PersistentSource<int>, Func<RpcStreamedBinding.SplitChannels.ChannelRead<int>, Task>)> MethodStreamed5BiDirHandler(int input, IRpcConnectionInfo connection_info);
+		public readonly struct MethodStreamed5BiDir_ServerResponse
+		{
+			public required int InitialAnswer { get; init; }
+			public required RpcStreamedBinding.SplitChannels.PersistentSource<int> PersistentSource { get; init; }
+			public readonly struct ChannelsWrapper
+			{
+				public required RpcStreamedBinding.SplitChannels.ChannelRead<int> Read { get; init; }
+			}
+			public required Func<ChannelsWrapper, Task> ChannelsHandler { get; init; }
+		}
+		public delegate Task<MethodStreamed5BiDir_ServerResponse> MethodStreamed5BiDirHandler(int input, IRpcConnectionInfo connection_info);
 		public required MethodStreamed5BiDirHandler OnMethodStreamed5BiDir { get; init; }
 
 	}
@@ -86,17 +126,17 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 		}),
 		new(EClientCommand.MethodNested1, async connection =>
 		{
-			var nested_config = await config.OnMethodNested1.Invoke(connection);
+			var server_response = await config.OnMethodNested1.Invoke(connection);
 			using var nested_connection = connection.BeingNested($"MethodNested1=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
-			var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(nested_config);
+			var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(server_response.NestedConfig);
 			var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 			await server.RunClientProcessingLoop();
 		}),
 		new(EClientCommand.MethodNested2, async connection =>
 		{
-			var nested_config = await config.OnMethodNested2.Invoke(connection);
+			var server_response = await config.OnMethodNested2.Invoke(connection);
 			using var nested_connection = connection.BeingNested($"MethodNested2=>Tests.ExampleRpcApi.NestedCont2", can_read: true, can_write: true, connection.OuterCancelToken);
-			var nested_client_processor = Tests.ExampleRpcApi.NestedCont2.CreateClientProcessor(nested_config);
+			var nested_client_processor = Tests.ExampleRpcApi.NestedCont2.CreateClientProcessor(server_response.NestedConfig);
 			var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 			await server.RunClientProcessingLoop();
 		}),
@@ -107,17 +147,17 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 				var _input = br.ReadData<int>();
 				return _input;
 			});
-			var persistent_source = await config.OnMethodStreamed1Deferred.Invoke(_input, connection);
+			var server_response = await config.OnMethodStreamed1Deferred.Invoke(_input, connection);
 			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
-			var subscriber = await persistent_source.Subscribe(connection_write);
+			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
 		new(EClientCommand.MethodStreamed2Deferred, async connection =>
 		{
-			var (result, persistent_source) = await config.OnMethodStreamed2Deferred.Invoke(connection);
-			await connection.WriteMessage((bw, _) => bw.WriteData(result));
+			var server_response = await config.OnMethodStreamed2Deferred.Invoke(connection);
+			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
 			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
-			var subscriber = await persistent_source.Subscribe(connection_write);
+			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
 		new(EClientCommand.MethodStreamed3Blocking, async connection =>
@@ -127,9 +167,9 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 				var _input = br.ReadData<int>();
 				return _input;
 			});
-			var persistent_source = await config.OnMethodStreamed3Blocking.Invoke(_input, connection);
+			var server_response = await config.OnMethodStreamed3Blocking.Invoke(_input, connection);
 			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
-			var subscriber = await persistent_source.Subscribe(connection_write);
+			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
 		new(EClientCommand.MethodStreamed4Reverse, async connection =>
@@ -139,11 +179,14 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 				var _input = br.ReadData<int>();
 				return _input;
 			});
-			var (result, channels_handler) = await config.OnMethodStreamed4Reverse.Invoke(_input, connection);
-			await connection.WriteMessage((bw, _) => bw.WriteData(result));
+			var server_response = await config.OnMethodStreamed4Reverse.Invoke(_input, connection);
+			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
 			using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
-			var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, initial_items: []);
-			await channels_handler.Invoke(channel_read);
+			var channels_wrapper = new ProcessClientConfig.MethodStreamed4Reverse_ServerResponse.ChannelsWrapper
+			{
+				Read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, initial_items: []),
+			};
+			await server_response.ChannelsHandler.Invoke(channels_wrapper);
 		}),
 		new(EClientCommand.MethodStreamed5BiDir, async connection =>
 		{
@@ -152,13 +195,16 @@ partial class ExampleRpcApi : IRpcInstantiableContainer
 				var _input = br.ReadData<int>();
 				return _input;
 			});
-			var (result, persistent_source, channels_handler) = await config.OnMethodStreamed5BiDir.Invoke(_input, connection);
-			await connection.WriteMessage((bw, _) => bw.WriteData(result));
+			var server_response = await config.OnMethodStreamed5BiDir.Invoke(_input, connection);
+			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
 			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
 			using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
-			var subscriber = await persistent_source.Subscribe(connection_write);
-			var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, initial_items: []);
-			await channels_handler.Invoke(channel_read);
+			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
+			var channels_wrapper = new ProcessClientConfig.MethodStreamed5BiDir_ServerResponse.ChannelsWrapper
+			{
+				Read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, initial_items: []),
+			};
+			await server_response.ChannelsHandler.Invoke(channels_wrapper);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
 	]);

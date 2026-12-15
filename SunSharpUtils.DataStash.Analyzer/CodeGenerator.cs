@@ -536,99 +536,86 @@ internal class CodeGenerator : IIncrementalGenerator
 
                                         #region Handler delegate def
 
-                                        gen.AddLine(gen =>
+                                        #region Gather ret types
+
+                                        String? server_result_type_name;
+                                        switch (method.Longevity)
                                         {
-                                            #region Gather ret types
-
-                                            var gen_return_type_acts = new List<Action<CodeLineGenerator>>();
-
-                                            if (method.ServerReturnType is not null)
-                                                gen_return_type_acts.Add(gen => gen *= method.ServerReturnType);
-
-                                            switch (method.Longevity)
+                                            case RpcApi.MethodLongevityOneOff:
+                                                server_result_type_name = method.ServerReturnType;
+                                                break;
+                                            case RpcApi.MethodLongevityStreamed longevity_streamed:
                                             {
-                                                case RpcApi.MethodLongevityOneOff:
-                                                    break;
-                                                case RpcApi.MethodLongevityStreamed longevity_streamed:
+                                                server_result_type_name = $"{method.Name}_ServerResponse";
+                                                gen += $"public readonly struct {server_result_type_name}";
+                                                gen.AddBlock(gen =>
                                                 {
+                                                    if (method.ServerReturnType is not null)
+                                                        gen += $"public required {method.ServerReturnType} InitialAnswer {{ get; init; }}";
                                                     switch (longevity_streamed.Protocol)
                                                     {
                                                         case RpcApi.StreamedProtocolNested protocol_nested:
                                                         {
-                                                            gen_return_type_acts.Add(gen =>
-                                                            {
-                                                                gen *= protocol_nested.SubContainerTypeName;
-                                                                gen *= ".ProcessClientConfig";
-                                                            });
+                                                            gen += $"public required {protocol_nested.SubContainerTypeName}.ProcessClientConfig NestedConfig {{ get; init; }}";
                                                             break;
                                                         }
                                                         case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
                                                         {
                                                             var ret_values_config = protocol_split_channels.ServerActRetValues;
                                                             if (ret_values_config.PersistentSource)
-                                                            {
-                                                                gen_return_type_acts.Add(gen =>
-                                                                {
-                                                                    gen *= "RpcStreamedBinding.SplitChannels.PersistentSource<";
-                                                                    gen *= protocol_split_channels.StC_ItemTypeName ?? throw null!;
-                                                                    gen *= ">";
-                                                                });
-                                                            }
+                                                                gen += $"public required RpcStreamedBinding.SplitChannels.PersistentSource<{protocol_split_channels.StC_ItemTypeName ?? throw null!}> PersistentSource {{ get; init; }}";
                                                             if (ret_values_config.HandlerAct)
                                                             {
-                                                                gen_return_type_acts.Add(gen =>
+                                                                gen += $"public readonly struct ChannelsWrapper";
+                                                                gen.AddBlock(gen =>
                                                                 {
-                                                                    gen *= "Func<";
                                                                     if (ret_values_config.HandlerActForStC)
-                                                                    {
-                                                                        gen *= "RpcStreamedBinding.SplitChannels.ChannelWrite<";
-                                                                        gen *= protocol_split_channels.StC_ItemTypeName ?? throw null!;
-                                                                        gen *= ">, ";
-                                                                    }
+                                                                        gen += $"public required RpcStreamedBinding.SplitChannels.ChannelWrite<{protocol_split_channels.StC_ItemTypeName ?? throw null!}> Write {{ get; init; }}";
                                                                     if (ret_values_config.HandlerActForCtS)
-                                                                    {
-                                                                        gen *= "RpcStreamedBinding.SplitChannels.ChannelRead<";
-                                                                        gen *= protocol_split_channels.CtS_ItemTypeName ?? throw null!;
-                                                                        gen *= ">, ";
-                                                                    }
-                                                                    gen *= "Task>";
+                                                                        gen += $"public required RpcStreamedBinding.SplitChannels.ChannelRead<{protocol_split_channels.CtS_ItemTypeName ?? throw null!}> Read {{ get; init; }}";
                                                                 });
+                                                                gen += $"public required Func<ChannelsWrapper, Task> ChannelsHandler {{ get; init; }}";
                                                             }
                                                             break;
                                                         }
                                                         default:
                                                             throw new NotImplementedException($"Unexpected protocol type: {longevity_streamed.Protocol.GetType()}");
                                                     }
-                                                    break;
-                                                }
-                                                default:
-                                                    throw new NotImplementedException($"Unexpected method type: {method.GetType()}");
+                                                });
+                                                break;
                                             }
+                                            default:
+                                                throw new NotImplementedException($"Unexpected method type: {method.GetType()}");
+                                        }
 
-                                            #endregion
+                                        #endregion
 
-                                            #region Gen
+                                        #region Gen
 
+                                        gen.AddLine(gen =>
+                                        {
                                             gen *= "public delegate Task";
-                                            if (gen_return_type_acts.Count != 0)
+                                            if (server_result_type_name is not null)
                                             {
                                                 gen *= "<";
-                                                gen.AddSeqWithBrackets(gen_return_type_acts, (gen, act) => act.Invoke(gen), ", ", "(", ")");
+                                                gen *= server_result_type_name;
                                                 gen *= ">";
                                             }
                                             gen *= " ";
                                             gen *= method.Name;
                                             gen *= "Handler(";
-                                            gen.AddSeq(method.ClientArgs.Append(new() { Type = nameof(IRpcConnectionInfo), Name = "connection_info" }), (gen, arg) =>
+                                            var all_handler_args = method.ClientArgs
+                                                .Append(new() { Name = "connection_info", Type = nameof(IRpcConnectionInfo) });
+                                            gen.AddSeq(all_handler_args, (gen, arg) =>
                                             {
                                                 gen *= arg.Type;
                                                 gen *= " ";
                                                 gen *= arg.Name;
                                             }, ", ");
                                             gen *= ");";
-
-                                            #endregion
                                         });
+
+                                        #endregion
 
                                         #endregion
 
@@ -683,36 +670,18 @@ internal class CodeGenerator : IIncrementalGenerator
 
                                             #endregion
 
-                                            var server_return_value_names = new List<String>();
-
-                                            if (method.ServerReturnType is not null)
-                                                server_return_value_names.Add("result");
-
+                                            String? handler_result_name;
+                                            String? server_result_str;
                                             switch (method.Longevity)
                                             {
                                                 case RpcApi.MethodLongevityOneOff:
+                                                    handler_result_name = method.ServerReturnType is not null ? "result" : null;
+                                                    server_result_str = handler_result_name;
                                                     break;
                                                 case RpcApi.MethodLongevityStreamed longevity_streamed:
                                                 {
-                                                    switch (longevity_streamed.Protocol)
-                                                    {
-                                                        case RpcApi.StreamedProtocolNested protocol_nested:
-                                                        {
-                                                            server_return_value_names.Add("nested_config");
-                                                            break;
-                                                        }
-                                                        case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
-                                                        {
-                                                            var ret_values_config = protocol_split_channels.ServerActRetValues;
-                                                            if (ret_values_config.PersistentSource)
-                                                                server_return_value_names.Add("persistent_source");
-                                                            if (ret_values_config.HandlerAct)
-                                                                server_return_value_names.Add("channels_handler");
-                                                            break;
-                                                        }
-                                                        default:
-                                                            throw new NotImplementedException($"Unexpected protocol type: {longevity_streamed.Protocol.GetType()}");
-                                                    }
+                                                    handler_result_name = "server_response";
+                                                    server_result_str = method.ServerReturnType is not null ? "server_response.InitialAnswer" : null;
                                                     break;
                                                 }
                                                 default:
@@ -721,13 +690,10 @@ internal class CodeGenerator : IIncrementalGenerator
 
                                             gen.AddLine(gen =>
                                             {
-                                                if (server_return_value_names.Count != 0)
+                                                if (handler_result_name is not null)
                                                 {
                                                     gen *= "var ";
-                                                    gen.AddSeqWithBrackets(server_return_value_names, (gen, name) =>
-                                                    {
-                                                        gen *= name;
-                                                    }, ", ", "(", ")");
+                                                    gen *= handler_result_name;
                                                     gen *= " = ";
                                                 }
                                                 gen *= "await config.On";
@@ -743,7 +709,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                             });
 
                                             if (method.ServerReturnType is not null)
-                                                gen += $"await connection.WriteMessage((bw, _) => bw.WriteData(result));";
+                                                gen += $"await connection.WriteMessage((bw, _) => bw.WriteData({server_result_str}));";
 
                                             switch (method.Longevity)
                                             {
@@ -756,7 +722,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                                         case RpcApi.StreamedProtocolNested protocol_nested:
                                                         {
                                                             gen += $"using var nested_connection = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
-                                                            gen += $"var nested_client_processor = {protocol_nested.SubContainerTypeName}.CreateClientProcessor(nested_config);";
+                                                            gen += $"var nested_client_processor = {protocol_nested.SubContainerTypeName}.CreateClientProcessor({handler_result_name}.NestedConfig);";
                                                             gen += $"var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);";
                                                             gen += $"await server.RunClientProcessingLoop();";
                                                             break;
@@ -769,28 +735,28 @@ internal class CodeGenerator : IIncrementalGenerator
                                                             if (protocol_split_channels.CtS_ItemTypeName is not null)
                                                                 gen += $"using var connection_read = connection.BeingNested($\"read channel\", can_read: true, can_write: false, connection.OuterCancelToken);";
                                                             if (ret_values_config.PersistentSource)
-                                                                gen += $"var subscriber = await persistent_source.Subscribe(connection_write);";
+                                                                gen += $"var subscriber = await {handler_result_name}.PersistentSource.Subscribe(connection_write);";
                                                             if (ret_values_config.HandlerAct)
                                                             {
-                                                                var channel_vars_to_handle = new List<String>(2);
-                                                                if (ret_values_config.HandlerActForStC)
-                                                                {
-                                                                    gen += $"var channel_write = new RpcStreamedBinding.SplitChannels.ChannelWrite<{protocol_split_channels.StC_ItemTypeName}>(connection_write);";
-                                                                    channel_vars_to_handle.Add("channel_write");
-                                                                }
+                                                                var read_initial_items_str = "read_initial_items";
                                                                 if (ret_values_config.HandlerActForCtS)
                                                                 {
-                                                                    var read_initial_items_str = "read_initial_items";
                                                                     if (protocol_split_channels.CtS_PersistentSource)
                                                                         gen += $"var read_initial_items = await RpcStreamedBinding.SplitChannels.ChannelInitialItems.Receive<{protocol_split_channels.CtS_ItemTypeName}>(connection_read);";
                                                                     else
                                                                         read_initial_items_str = "initial_items: []";
-                                                                    gen += $"var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<{protocol_split_channels.CtS_ItemTypeName}>(connection_read, {read_initial_items_str});";
-                                                                    channel_vars_to_handle.Add("channel_read");
                                                                 }
-                                                                gen += $"await channels_handler.Invoke({channel_vars_to_handle.JoinToString(", ")});";
+                                                                gen += $"var channels_wrapper = new ProcessClientConfig.{method.Name}_ServerResponse.ChannelsWrapper";
+                                                                gen.AddBlock(gen =>
+                                                                {
+                                                                    if (ret_values_config.HandlerActForStC)
+                                                                        gen += $"Write = new RpcStreamedBinding.SplitChannels.ChannelWrite<{protocol_split_channels.StC_ItemTypeName}>(connection_write),";
+                                                                    if (ret_values_config.HandlerActForCtS)
+                                                                        gen += $"Read = new RpcStreamedBinding.SplitChannels.ChannelRead<{protocol_split_channels.CtS_ItemTypeName}>(connection_read, {read_initial_items_str}),";
+                                                                }, "{", "};");
+                                                                gen += $"await {handler_result_name}.ChannelsHandler.Invoke(channels_wrapper);";
                                                                 if (ret_values_config.HandlerActForStC)
-                                                                    gen += $"await channel_write.SendStop();";
+                                                                    gen += $"await channels_wrapper.Write.SendStop();";
                                                             }
                                                             if (ret_values_config.PersistentSource)
                                                                 gen += $"await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);";

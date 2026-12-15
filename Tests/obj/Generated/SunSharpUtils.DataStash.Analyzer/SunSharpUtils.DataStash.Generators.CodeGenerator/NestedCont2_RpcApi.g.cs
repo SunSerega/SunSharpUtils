@@ -27,16 +27,20 @@ partial class ExampleRpcApi // For nested NestedCont2
 		public readonly struct ProcessClientConfig
 		{
 
-			public delegate Task<Tests.ExampleRpcApi.NestedCont1.ProcessClientConfig> NestHandler(IRpcConnectionInfo connection_info);
+			public readonly struct Nest_ServerResponse
+			{
+				public required Tests.ExampleRpcApi.NestedCont1.ProcessClientConfig NestedConfig { get; init; }
+			}
+			public delegate Task<Nest_ServerResponse> NestHandler(IRpcConnectionInfo connection_info);
 			public required NestHandler OnNest { get; init; }
 
 		}
 		public static RpcClientConnector.IClientProcessor CreateClientProcessor(ProcessClientConfig config) => new RpcClientConnector.ClientProcessor<EClientCommand>("NestedCont2", [
 			new(EClientCommand.Nest, async connection =>
 			{
-				var nested_config = await config.OnNest.Invoke(connection);
+				var server_response = await config.OnNest.Invoke(connection);
 				using var nested_connection = connection.BeingNested($"Nest=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
-				var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(nested_config);
+				var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(server_response.NestedConfig);
 				var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 				await server.RunClientProcessingLoop();
 			}),
