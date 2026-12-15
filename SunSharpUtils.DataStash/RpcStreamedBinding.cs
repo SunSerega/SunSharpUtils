@@ -387,6 +387,7 @@ public static class RpcStreamedBinding
             /// <param name="item"></param>
             public async Task Push(T item)
             {
+                using var lock_scope = await this.l_state.EnterScope(cancel_token: default);
                 if (this.is_closed)
                     throw new InvalidOperationException($"{this} is already closed");
                 this.init_list_mngr.OnPushed(item);

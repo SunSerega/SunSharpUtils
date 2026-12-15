@@ -72,7 +72,7 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
     private readonly String description;
     private readonly Err.InitedHandler err_handler;
     private readonly CancellationToken outer_cancel_token;
-    private readonly CancellationTokenSource finish_cts;
+    private readonly CancellationTokenSource cts_finish;
 
     // Runtime temporary state
     private Byte[]? unprocessed_read_packet = null;
@@ -97,7 +97,8 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
         this.description = description;
         this.err_handler = err_handler ?? Err.DefaultHandlerOrThrow;
         this.outer_cancel_token = cancel_token;
-        this.finish_cts = CancellationTokenSource.CreateLinkedTokenSource(cancel_token);
+        this.cts_finish = CancellationTokenSource.CreateLinkedTokenSource(cancel_token);
+        this.FinishToken = this.cts_finish.Token;
     }
 
     /// <summary>
@@ -146,7 +147,7 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
     public CancellationToken OuterCancelToken => this.outer_cancel_token;
 
     /// <inheritdoc/>
-    public CancellationToken FinishToken => this.finish_cts.Token;
+    public CancellationToken FinishToken { get; }
 
     #endregion
 
@@ -353,7 +354,17 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
     {
         if (ex is RpcConnectionPrematureFinishException)
             return;
-        await this.err_handler.HandleDuringAsync(async () => await this.ReportError($"{this}: Error during {when_doing}: {ex}"));
+        await this.err_handler.HandleDuringAsync(async () =>
+        {
+            try
+            {
+                await this.ReportError($"{this}: Error during {when_doing}: {ex}");
+            }
+            catch (Exception ex) when (ex.IsOnlyNestedOpCanceledExceptions(this.OuterCancelToken))
+            {
+                // Ignore
+            }
+        });
     }
 
     private async Task ReportError(String error_message) =>
@@ -382,7 +393,8 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
                 while (!this.is_finished)
                 {
                     await Task.Delay(delay, this.FinishToken);
-                    await this.PingOnce();
+                    await this.PingOnce()
+                        .WaitAsync(this.FinishToken); // Ping can fail, calling .Finish, which waits for ping loop to finish
                 }
             }
             catch (Exception ex) when (ex.IsOnlyNestedOpCanceledExceptions(this.FinishToken))
@@ -425,7 +437,7 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
             //this.err_handler.Handle($"Dispose without prior FinishWithoutError:\n{Environment.StackTrace}");
             await this.err_handler.HandleDuringAsync(this.FinishWithoutError);
         }
-        this.finish_cts.Dispose();
+        this.cts_finish.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -627,12 +639,15 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
         //Debug.WriteLine($"{this}: Finishing; LocalError={local_error_message is not null}\n{Environment.StackTrace}");
         if (!this.is_finished.TrySetTrue())
         {
-            if (local_error_message is not null)
-                this.err_handler.Handle($"{this} was already finished and so couldn't report error: {local_error_message}");
+            if (!this.OuterCancelToken.IsCancellationRequested)
+            {
+                if (local_error_message is not null)
+                    this.err_handler.Handle($"{this} was already finished and so couldn't report error: {local_error_message}");
+            }
             return;
         }
 
-        this.err_handler.HandleDuring(this.finish_cts.Cancel);
+        this.err_handler.HandleDuring(this.cts_finish.Cancel);
 
         try
         {

@@ -81,6 +81,7 @@ public sealed class RpcClientConnector(String target_description)
             await new_connection.WriteMessage((bw, _) => bw.WriteEnum(RpcStreamedBinding.Nested.ENextCallStatus.Calling));
             await use.Invoke(new_connection);
 
+            // Only reset on success, because otherwise the connection is in an unknown state and should not be reused
             if (!this.is_being_used.TrySetFalse())
                 throw new InvalidOperationException($"{new_connection}: {nameof(this.is_being_used)} was not set");
         }

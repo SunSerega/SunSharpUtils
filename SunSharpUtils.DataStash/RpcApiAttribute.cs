@@ -67,9 +67,7 @@ public class RpcMethodBlockingAttribute : Attribute
 /// <summary>
 /// Methods with this attribute will start a new thread for comms and return immediately
 /// <para/>
-/// Not valid for:<br/>
-/// - Methods with non-void return type<br/>
-/// - Methods that do NOT use <see cref="RpcStreamedBinding"/>
+/// Only valid for methods with either <see cref="RpcMethodNestedAttribute"/> or <see cref="RpcMethodSplitChannelsAttribute"/>
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
 public class RpcMethodDeferredAttribute : Attribute
