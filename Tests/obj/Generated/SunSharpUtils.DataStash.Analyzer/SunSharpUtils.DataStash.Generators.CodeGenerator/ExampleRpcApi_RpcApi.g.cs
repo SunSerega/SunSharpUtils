@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
+using SunSharpUtils;
 using SunSharpUtils.UniversalBin;
 using SunSharpUtils.DataStash;
 
@@ -26,7 +27,7 @@ file enum EClientCommand
 	MethodStreamed5BiDir,
 }
 
-partial class ExampleRpcApi : IRpcInstantiableContainer
+partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 {
 	public RpcClientConnector ClientConnector { get; } = new("ExampleRpcApi");
 

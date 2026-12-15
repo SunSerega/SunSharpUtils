@@ -223,9 +223,15 @@ internal class CodeGenerator : IIncrementalGenerator
                             });
 
                             var nested_container_type = default(INamedTypeSymbol?);
+                            var nested_server_post_loop_act = false;
+                            var nested_server_cleanup_act = false;
                             nested_attrib?.UseAttribArgs(args =>
                             {
                                 nested_container_type = (INamedTypeSymbol?)args[nameof(RpcMethodNestedAttribute.Container)].Value ?? throw null!;
+                                if (args.TryGetValue(nameof(RpcMethodNestedAttribute.ServerPostLoopAct), out var server_post_loop_act_const))
+                                    nested_server_post_loop_act = (Boolean)server_post_loop_act_const.Value!;
+                                if (args.TryGetValue(nameof(RpcMethodNestedAttribute.ServerCleanupAct), out var server_cleanup_act_const))
+                                    nested_server_cleanup_act = (Boolean)server_cleanup_act_const.Value!;
                             });
 
                             var split_channels_type_stc = default(INamedTypeSymbol?);
@@ -413,6 +419,8 @@ internal class CodeGenerator : IIncrementalGenerator
                                     protocol = new RpcApi.StreamedProtocolNested()
                                     {
                                         SubContainerTypeName = nested_container_type!.ToDisplayString(),
+                                        ServerPostLoopAct = nested_server_post_loop_act,
+                                        ServerCleanupAct = nested_server_cleanup_act,
                                     };
                                 }
                                 else if (split_channels_attrib is not null)
@@ -467,6 +475,7 @@ internal class CodeGenerator : IIncrementalGenerator
                         gen += $"using System.Threading.Tasks;";
                         gen += $"using System.Collections.Generic;";
                         gen += $"";
+                        gen += $"using SunSharpUtils;";
                         gen += $"using SunSharpUtils.UniversalBin;";
                         gen += $"using SunSharpUtils.DataStash;";
                         gen += $"";
@@ -514,11 +523,11 @@ internal class CodeGenerator : IIncrementalGenerator
                         {
                             gen.AddLine(gen =>
                             {
-                                gen *= static_str;
                                 gen *= "partial class ";
                                 gen *= rpc_container_type.Name;
                                 if (!rpc_container_type.IsStatic)
                                     gen *= " : IRpcInstantiableContainer";
+                                gen *= " // For RPC";
                             });
                             gen.AddBlock(gen =>
                             {
@@ -557,6 +566,10 @@ internal class CodeGenerator : IIncrementalGenerator
                                                         case RpcApi.StreamedProtocolNested protocol_nested:
                                                         {
                                                             gen += $"public required {protocol_nested.SubContainerTypeName}.ProcessClientConfig NestedConfig {{ get; init; }}";
+                                                            if (protocol_nested.ServerPostLoopAct)
+                                                                gen += $"public required Func<{nameof(IRpcConnectionInfo)}, Task> PostLoopAct {{ get; init; }}";
+                                                            if (protocol_nested.ServerCleanupAct)
+                                                                gen += $"public required Func<{nameof(IRpcConnectionInfo)}, Task> CleanupAct {{ get; init; }}";
                                                             break;
                                                         }
                                                         case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
@@ -721,10 +734,14 @@ internal class CodeGenerator : IIncrementalGenerator
                                                     {
                                                         case RpcApi.StreamedProtocolNested protocol_nested:
                                                         {
+                                                            if (protocol_nested.ServerCleanupAct)
+                                                                gen += $"await using var server_cleanup_runner = new LambdaAsyncDisposable(async () => await {handler_result_name}.CleanupAct(connection));";
                                                             gen += $"using var nested_connection = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
                                                             gen += $"var nested_client_processor = {protocol_nested.SubContainerTypeName}.CreateClientProcessor({handler_result_name}.NestedConfig);";
                                                             gen += $"var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);";
                                                             gen += $"await server.RunClientProcessingLoop();";
+                                                            if (protocol_nested.ServerPostLoopAct)
+                                                                gen += $"await {handler_result_name}.PostLoopAct(nested_connection);";
                                                             break;
                                                         }
                                                         case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
@@ -1878,6 +1895,8 @@ internal class CodeGenerator : IIncrementalGenerator
         public sealed class StreamedProtocolNested : StreamedProtocol
         {
             public required String SubContainerTypeName { get; init; }
+            public Boolean ServerPostLoopAct { get; init; }
+            public Boolean ServerCleanupAct { get; init; }
         }
 
         public sealed class StreamedProtocolSplitChannels : StreamedProtocol

@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
+using SunSharpUtils;
 using SunSharpUtils.UniversalBin;
 using SunSharpUtils.DataStash;
 
@@ -20,7 +21,7 @@ file enum EClientCommand
 partial class ExampleRpcApi // For nested NestedCont2
 {
 
-	partial class NestedCont2 : IRpcInstantiableContainer
+	partial class NestedCont2 : IRpcInstantiableContainer // For RPC
 	{
 		public RpcClientConnector ClientConnector { get; } = new("NestedCont2");
 
