@@ -53,6 +53,10 @@ public static class RpcStreamedBinding
             public TContainer RpcInstance { get; }
 
             /// <summary>
+            /// </summary>
+            public IRpcConnectionInfo ConnectionInfo => this.connection;
+
+            /// <summary>
             /// Internal
             /// </summary>
             public Task WriteStop() => this.connection.WriteMessage((bw, _) => bw.WriteEnum(ENextCallStatus.Stopped));
@@ -177,11 +181,13 @@ public static class RpcStreamedBinding
             private readonly Queue<T> initial_items_left = initial_items;
             private Boolean is_stopped = false;
 
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public readonly Err.InitedHandler ErrHandler => this.connection.ErrHandler;
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.DisposeList"/>
+            public readonly AsyncDisposeList DisposeList => this.connection.DisposeList;
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public readonly CancellationToken OuterCancelToken => this.connection.OuterCancelToken;
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public readonly CancellationToken FinishToken => this.connection.FinishToken;
 
             /// <inheritdoc/>
@@ -256,11 +262,13 @@ public static class RpcStreamedBinding
         {
             private readonly RpcConnection.Usage connection = connection;
 
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public Err.InitedHandler ErrHandler => this.connection.ErrHandler;
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.DisposeList"/>
+            public readonly AsyncDisposeList DisposeList => this.connection.DisposeList;
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public CancellationToken OuterCancelToken => this.connection.OuterCancelToken;
-            /// <inheritdoc cref="RpcConnection.ErrHandler"/>
+            /// <inheritdoc cref="IRpcConnectionInfo.ErrHandler"/>
             public CancellationToken FinishToken => this.connection.FinishToken;
 
             /// <summary>

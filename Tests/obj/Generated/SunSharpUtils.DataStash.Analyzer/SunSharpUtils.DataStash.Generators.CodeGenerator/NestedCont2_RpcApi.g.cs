@@ -39,8 +39,8 @@ partial class ExampleRpcApi // For nested NestedCont2
 		public static RpcClientConnector.IClientProcessor CreateClientProcessor(ProcessClientConfig config) => new RpcClientConnector.ClientProcessor<EClientCommand>("NestedCont2", [
 			new(EClientCommand.Nest, async connection =>
 			{
-				var server_response = await config.OnNest.Invoke(connection);
-				using var nested_connection = connection.BeingNested($"Nest=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+				await using var nested_connection = connection.BeingNested($"Nest=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+				var server_response = await config.OnNest.Invoke(nested_connection);
 				var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(server_response.NestedConfig);
 				var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 				await server.RunClientProcessingLoop();
@@ -49,7 +49,7 @@ partial class ExampleRpcApi // For nested NestedCont2
 
 		public async Task Nest(Func<RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont1>, Task> on_connected, CancellationToken client_cancel_token) => await this.ClientConnector.ConnectBlocking(EClientCommand.Nest, async (connection) =>
 		{
-			using var nested_connection = connection.BeingNested($"Nest=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+			await using var nested_connection = connection.BeingNested($"Nest=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
 			var client = new RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont1>(nested_connection);
 			await on_connected.Invoke(client);
 			await client.WriteStop();

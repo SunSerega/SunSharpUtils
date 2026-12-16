@@ -74,6 +74,14 @@ public sealed class AsyncDisposeList : IAsyncDisposable
 
     /// <summary>
     /// </summary>
+    public T AddSync<T>(T disposable) where T : IDisposable
+    {
+        this.disposables.Add(new LambdaAsyncDisposable(async () => disposable.Dispose()));
+        return disposable;
+    }
+
+    /// <summary>
+    /// </summary>
     public void Clear() =>
         this.disposables.Clear();
 

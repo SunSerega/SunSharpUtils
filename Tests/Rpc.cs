@@ -23,6 +23,10 @@ namespace Tests;
 //TODO Tests with PersistentSource don't need to wait 100ms
 // - They can start putting items in when client-side receives initial server answer
 
+//TODO Test client interrupting the connection using the cancel token
+// - In all sorts of different connection states
+// - Model runner spams errors currently
+
 [TestClass]
 public class Rpc
 {

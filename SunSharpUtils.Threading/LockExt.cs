@@ -78,9 +78,9 @@ public static class LockExt
     /// <para/>
     /// Returns an IDisposable that will release the semaphore, or null if the semaphore could not be entered
     /// </summary>
-    public static async Task<SemaphoreSlimScope?> TryEnterScope(this SemaphoreSlim semaphore)
+    public static SemaphoreSlimScope? TryEnterScope(this SemaphoreSlim semaphore)
     {
-        if (!await semaphore.WaitAsync(0))
+        if (!semaphore.Wait(0))
             return null;
         return new SemaphoreSlimScope(semaphore);
     }

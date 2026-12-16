@@ -76,7 +76,7 @@ public sealed class RpcClientConnector(String target_description)
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(this.parent_connection.OuterCancelToken, cancel_token);
 
-            using var new_connection = this.parent_connection.BeingNested(act_description, can_read: true, can_write: true, cts.Token);
+            await using var new_connection = this.parent_connection.BeingNested(act_description, can_read: true, can_write: true, cts.Token);
 
             await new_connection.WriteMessage((bw, _) => bw.WriteEnum(RpcStreamedBinding.Nested.ENextCallStatus.Calling));
             await use.Invoke(new_connection);
@@ -179,7 +179,7 @@ public sealed class RpcClientConnector(String target_description)
                 socket.Connect(this.config.Host, this.config.Port);
             await using var connection = RpcConnection.FromSocket(socket, act_description, this.ErrHandler, cancel_token);
 
-            using var connection_usage = connection.BeginUsage();
+            await using var connection_usage = connection.BeginUsage();
 
             await use.Invoke(connection_usage);
         }
@@ -272,7 +272,7 @@ public sealed class RpcClientConnector(String target_description)
 
                 await using var connection = RpcConnection.FromProcess(proc, act_description, this.ErrHandler, cancel_token);
 
-                using var connection_usage = connection.BeginUsage();
+                await using var connection_usage = connection.BeginUsage();
 
                 await use.Invoke(connection_usage);
             }
@@ -325,7 +325,7 @@ public sealed class RpcClientConnector(String target_description)
                     var out_stream = proc.StdOut ?? throw null!;
                     await using (var connection = RpcConnection.FromStreams($"RunAsUser Process {proc.NetProcess.Id} STD IO", out_stream, in_stream, act_description, this.ErrHandler, cancel_token))
                     {
-                        using var connection_usage = connection.BeginUsage();
+                        await using var connection_usage = connection.BeginUsage();
                         await use.Invoke(connection_usage);
                     }
 
@@ -710,7 +710,7 @@ public sealed class RpcClientConnector(String target_description)
         /// <inheritdoc/>
         public async Task ProcessNestedClient(RpcConnection.Usage parent_connection)
         {
-            using var connection = parent_connection.BeingNested("nested call", can_read: true, can_write: true, parent_connection.OuterCancelToken);
+            await using var connection = parent_connection.BeingNested("nested call", can_read: true, can_write: true, parent_connection.OuterCancelToken);
             await this.ConnectServer(connection);
         }
 
@@ -730,7 +730,7 @@ public sealed class RpcClientConnector(String target_description)
 
         private async Task ConnectServer(RpcConnection connection_core)
         {
-            using var connection = connection_core.BeginUsage();
+            await using var connection = connection_core.BeginUsage();
             await this.ConnectServer(connection);
         }
 

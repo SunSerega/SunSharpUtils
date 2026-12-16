@@ -47,6 +47,13 @@ namespace SunSharpUtils.DataStash;
 // - But then I need to handle reconnects of the socket gracefully
 // - I can definitely make that part of code-gen, but first prob build it manually in a few places, so I can think about what I'd need from this system
 
+//TOOD Can I make typed exceptions part of the protocol?
+// - Model runner sometimes needs to exit with proper type of error and typed data
+// --- For now it sends this error as just another type of gen update
+// --- But if it exits without throwing, it receives the error it gave the client right back, as a huge irrelevant stack trace
+// - Adding this complication to Finish ACK packet could create a lot of new edge cases
+// - Maybe another packet type of interrupting streaming with an error / final return value?
+
 /// <summary>
 /// </summary>
 public interface IRpcConnectionInfo
@@ -54,6 +61,10 @@ public interface IRpcConnectionInfo
     /// <summary>
     /// </summary>
     public Err.InitedHandler ErrHandler { get; }
+    /// <summary>
+    /// List of objects that should be disposed when this sub-connection goes out of scope
+    /// </summary>
+    public AsyncDisposeList DisposeList { get; }
     /// <summary>
     /// Passed to the constructor of the RpcConnection
     /// </summary>
@@ -66,7 +77,7 @@ public interface IRpcConnectionInfo
 
 /// <summary>
 /// </summary>
-public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
+public sealed class RpcConnection : IAsyncDisposable
 {
     private readonly Implementation implementation;
     private readonly String description;
@@ -159,7 +170,7 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
 
     /// <summary>
     /// </summary>
-    public sealed class Usage : IDisposable, IRpcConnectionInfo
+    public sealed class Usage : IAsyncDisposable, IRpcConnectionInfo
     {
         private readonly Usage? parent;
         private readonly RpcConnection connection;
@@ -184,10 +195,16 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
             this.outer_cancel_token = outer_cancel_token;
             this.cts_finish = CancellationTokenSource.CreateLinkedTokenSource(finish_token);
             this.FinishToken = this.cts_finish.Token;
+            this.DisposeList = new()
+            {
+                ErrHandler = connection.ErrHandler
+            };
         }
 
         /// <inheritdoc/>
         public Err.InitedHandler ErrHandler => this.connection.ErrHandler;
+        /// <inheritdoc/>
+        public AsyncDisposeList DisposeList { get; }
         /// <inheritdoc/>
         public CancellationToken OuterCancelToken => this.outer_cancel_token;
         /// <inheritdoc/>
@@ -299,8 +316,9 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
 
         /// <summary>
         /// </summary>
-        public void Dispose()
+        public async ValueTask DisposeAsync()
         {
+            await this.DisposeList.DisposeAsync();
             if (!this.is_disposed.TrySetTrue())
                 return;
             if (this.can_read != this.original_can_read)
@@ -529,10 +547,10 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
             await payload_stream.CopyToAsync(raw_stream, cancel_token);
             await raw_stream.FlushAsync(cancel_token);
         }
-        catch (Exception ex)
+        catch //(Exception ex)
         {
             this.write_unrecoverable = true;
-            await this.ReportExceptionSafe(ex, when_doing: "send of a new packet");
+            // We are already in this.ReportErrorsWhile, reporting ex right now could cause deadlock due to this.l_write
             throw;
         }
     }
@@ -578,10 +596,10 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
 
             return payload;
         }
-        catch (Exception ex)
+        catch //(Exception ex)
         {
             this.read_unrecoverable = true;
-            await this.ReportExceptionSafe(ex, when_doing: "receive of a new packet");
+            // We are already in this.ReportErrorsWhile, reporting ex right now could cause deadlock due to this.l_read
             throw;
         }
     }
@@ -590,7 +608,7 @@ public sealed class RpcConnection : IAsyncDisposable, IRpcConnectionInfo
     {
         //Debug.WriteLine($"{this}: Reading {target_kind} packet\n{Environment.StackTrace}");
 
-        using var lock_scope = await this.l_read.TryEnterScope()
+        using var lock_scope = this.l_read.TryEnterScope()
             ?? throw new InvalidOperationException($"{this}: Concurrent reads are not allowed. This is a race condition");
         cancel_token.ThrowIfCancellationRequested();
 

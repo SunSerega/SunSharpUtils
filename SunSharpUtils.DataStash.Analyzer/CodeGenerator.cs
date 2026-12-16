@@ -18,7 +18,10 @@ using SunSharpUtils.UniversalBin;
 // - But I can always use Ext.Bin for them
 //TODO What about channel items?
 // - I could add wraps for nullable struct and nullable class...
-//TODO Don't forget StreamingReturnType - it doesn't even have to be serialized
+//TODO Don't forget StreamingReturnType
+// - It doesn't even have to be serialized
+// - Actually, instead of forcing this type at Contract lib lvl, I can just generate the client method as generic
+// - Then this attrib arg would only need to be a Boolean
 //TODO If I don't support this explicitly, I should at least add proper errors
 
 //TODO Split the RPC out to a separate library?
@@ -224,14 +227,11 @@ internal class CodeGenerator : IIncrementalGenerator
 
                             var nested_container_type = default(INamedTypeSymbol?);
                             var nested_server_post_loop_act = false;
-                            var nested_server_cleanup_act = false;
                             nested_attrib?.UseAttribArgs(args =>
                             {
                                 nested_container_type = (INamedTypeSymbol?)args[nameof(RpcMethodNestedAttribute.Container)].Value ?? throw null!;
                                 if (args.TryGetValue(nameof(RpcMethodNestedAttribute.ServerPostLoopAct), out var server_post_loop_act_const))
                                     nested_server_post_loop_act = (Boolean)server_post_loop_act_const.Value!;
-                                if (args.TryGetValue(nameof(RpcMethodNestedAttribute.ServerCleanupAct), out var server_cleanup_act_const))
-                                    nested_server_cleanup_act = (Boolean)server_cleanup_act_const.Value!;
                             });
 
                             var split_channels_type_stc = default(INamedTypeSymbol?);
@@ -420,7 +420,6 @@ internal class CodeGenerator : IIncrementalGenerator
                                     {
                                         SubContainerTypeName = nested_container_type!.ToDisplayString(),
                                         ServerPostLoopAct = nested_server_post_loop_act,
-                                        ServerCleanupAct = nested_server_cleanup_act,
                                     };
                                 }
                                 else if (split_channels_attrib is not null)
@@ -568,8 +567,6 @@ internal class CodeGenerator : IIncrementalGenerator
                                                             gen += $"public required {protocol_nested.SubContainerTypeName}.ProcessClientConfig NestedConfig {{ get; init; }}";
                                                             if (protocol_nested.ServerPostLoopAct)
                                                                 gen += $"public required Func<{nameof(IRpcConnectionInfo)}, Task> PostLoopAct {{ get; init; }}";
-                                                            if (protocol_nested.ServerCleanupAct)
-                                                                gen += $"public required Func<{nameof(IRpcConnectionInfo)}, Task> CleanupAct {{ get; init; }}";
                                                             break;
                                                         }
                                                         case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
@@ -685,16 +682,30 @@ internal class CodeGenerator : IIncrementalGenerator
 
                                             String? handler_result_name;
                                             String? server_result_str;
+                                            String connection_var_name;
                                             switch (method.Longevity)
                                             {
                                                 case RpcApi.MethodLongevityOneOff:
                                                     handler_result_name = method.ServerReturnType is not null ? "result" : null;
                                                     server_result_str = handler_result_name;
+                                                    connection_var_name = "connection";
                                                     break;
                                                 case RpcApi.MethodLongevityStreamed longevity_streamed:
                                                 {
                                                     handler_result_name = "server_response";
                                                     server_result_str = method.ServerReturnType is not null ? "server_response.InitialAnswer" : null;
+                                                    switch (longevity_streamed.Protocol)
+                                                    {
+                                                        case RpcApi.StreamedProtocolNested protocol_nested:
+                                                            connection_var_name = "nested_connection";
+                                                            gen += $"await using var {connection_var_name} = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
+                                                            break;
+                                                        case RpcApi.StreamedProtocolSplitChannels protocol_split_channels:
+                                                            connection_var_name = "connection";
+                                                            break;
+                                                        default:
+                                                            throw new NotImplementedException($"Unexpected protocol type: {longevity_streamed.Protocol.GetType()}");
+                                                    }
                                                     break;
                                                 }
                                                 default:
@@ -718,7 +729,8 @@ internal class CodeGenerator : IIncrementalGenerator
                                                     gen *= arg.Name;
                                                     gen *= ", ";
                                                 }
-                                                gen *= "connection);";
+                                                gen *= connection_var_name;
+                                                gen *= ");";
                                             });
 
                                             if (method.ServerReturnType is not null)
@@ -734,9 +746,6 @@ internal class CodeGenerator : IIncrementalGenerator
                                                     {
                                                         case RpcApi.StreamedProtocolNested protocol_nested:
                                                         {
-                                                            if (protocol_nested.ServerCleanupAct)
-                                                                gen += $"await using var server_cleanup_runner = new LambdaAsyncDisposable(async () => await {handler_result_name}.CleanupAct(connection));";
-                                                            gen += $"using var nested_connection = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
                                                             gen += $"var nested_client_processor = {protocol_nested.SubContainerTypeName}.CreateClientProcessor({handler_result_name}.NestedConfig);";
                                                             gen += $"var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);";
                                                             gen += $"await server.RunClientProcessingLoop();";
@@ -748,9 +757,9 @@ internal class CodeGenerator : IIncrementalGenerator
                                                         {
                                                             var ret_values_config = protocol_split_channels.ServerActRetValues;
                                                             if (protocol_split_channels.StC_ItemTypeName is not null)
-                                                                gen += $"using var connection_write = connection.BeingNested($\"write channel\", can_read: false, can_write: true, connection.OuterCancelToken);";
+                                                                gen += $"await using var connection_write = connection.BeingNested($\"write channel\", can_read: false, can_write: true, connection.OuterCancelToken);";
                                                             if (protocol_split_channels.CtS_ItemTypeName is not null)
-                                                                gen += $"using var connection_read = connection.BeingNested($\"read channel\", can_read: true, can_write: false, connection.OuterCancelToken);";
+                                                                gen += $"await using var connection_read = connection.BeingNested($\"read channel\", can_read: true, can_write: false, connection.OuterCancelToken);";
                                                             if (ret_values_config.PersistentSource)
                                                                 gen += $"var subscriber = await {handler_result_name}.PersistentSource.Subscribe(connection_write);";
                                                             if (ret_values_config.HandlerAct)
@@ -1001,7 +1010,7 @@ internal class CodeGenerator : IIncrementalGenerator
                                                 {
                                                     case RpcApi.StreamedProtocolNested protocol_nested:
                                                     {
-                                                        gen += $"using var nested_connection = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
+                                                        gen += $"await using var nested_connection = connection.BeingNested($\"{method.Name}=>{protocol_nested.SubContainerTypeName}\", can_read: true, can_write: true, connection.OuterCancelToken);";
                                                         gen += $"var client = new RpcStreamedBinding.Nested.Client<{protocol_nested.SubContainerTypeName}>(nested_connection);";
                                                         if (is_deferred)
                                                             gen += $"mark_init_done.Invoke();";
@@ -1023,9 +1032,9 @@ internal class CodeGenerator : IIncrementalGenerator
                                                     {
                                                         var call_values_config = protocol_split_channels.ClientCallInputValues;
                                                         if (protocol_split_channels.CtS_ItemTypeName is not null)
-                                                            gen += $"using var connection_write = connection.BeingNested($\"write channel\", can_read: false, can_write: true, connection.OuterCancelToken);";
+                                                            gen += $"await using var connection_write = connection.BeingNested($\"write channel\", can_read: false, can_write: true, connection.OuterCancelToken);";
                                                         if (protocol_split_channels.StC_ItemTypeName is not null)
-                                                            gen += $"using var connection_read = connection.BeingNested($\"read channel\", can_read: true, can_write: false, connection.OuterCancelToken);";
+                                                            gen += $"await using var connection_read = connection.BeingNested($\"read channel\", can_read: true, can_write: false, connection.OuterCancelToken);";
                                                         if (call_values_config.PersistentSource)
                                                             gen += $"var subscriber = await persistent_source.Subscribe(connection_write);";
                                                         var on_connect_vars = new List<String>(3);
@@ -1896,7 +1905,6 @@ internal class CodeGenerator : IIncrementalGenerator
         {
             public required String SubContainerTypeName { get; init; }
             public Boolean ServerPostLoopAct { get; init; }
-            public Boolean ServerCleanupAct { get; init; }
         }
 
         public sealed class StreamedProtocolSplitChannels : StreamedProtocol

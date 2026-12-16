@@ -98,10 +98,6 @@ public class RpcMethodNestedAttribute : Attribute
     /// Allow server-side to define an act that should execute after client is done sending nested RPC calls
     /// </summary>
     public Boolean ServerPostLoopAct { get; init; }
-    /// <summary>
-    /// Allow server-side to define an act that will run when closing the connection, regardless of errors
-    /// </summary>
-    public Boolean ServerCleanupAct { get; init; }
 }
 
 /// <summary>

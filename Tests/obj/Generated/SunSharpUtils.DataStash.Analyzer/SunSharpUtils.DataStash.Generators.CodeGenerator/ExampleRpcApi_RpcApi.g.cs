@@ -127,16 +127,16 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 		}),
 		new(EClientCommand.MethodNested1, async connection =>
 		{
-			var server_response = await config.OnMethodNested1.Invoke(connection);
-			using var nested_connection = connection.BeingNested($"MethodNested1=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+			await using var nested_connection = connection.BeingNested($"MethodNested1=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+			var server_response = await config.OnMethodNested1.Invoke(nested_connection);
 			var nested_client_processor = Tests.ExampleRpcApi.NestedCont1.CreateClientProcessor(server_response.NestedConfig);
 			var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 			await server.RunClientProcessingLoop();
 		}),
 		new(EClientCommand.MethodNested2, async connection =>
 		{
-			var server_response = await config.OnMethodNested2.Invoke(connection);
-			using var nested_connection = connection.BeingNested($"MethodNested2=>Tests.ExampleRpcApi.NestedCont2", can_read: true, can_write: true, connection.OuterCancelToken);
+			await using var nested_connection = connection.BeingNested($"MethodNested2=>Tests.ExampleRpcApi.NestedCont2", can_read: true, can_write: true, connection.OuterCancelToken);
+			var server_response = await config.OnMethodNested2.Invoke(nested_connection);
 			var nested_client_processor = Tests.ExampleRpcApi.NestedCont2.CreateClientProcessor(server_response.NestedConfig);
 			var server = new RpcStreamedBinding.Nested.Server(nested_connection, nested_client_processor);
 			await server.RunClientProcessingLoop();
@@ -149,7 +149,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 				return _input;
 			});
 			var server_response = await config.OnMethodStreamed1Deferred.Invoke(_input, connection);
-			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+			await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
 			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
@@ -157,7 +157,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 		{
 			var server_response = await config.OnMethodStreamed2Deferred.Invoke(connection);
 			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
-			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+			await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
 			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
@@ -169,7 +169,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 				return _input;
 			});
 			var server_response = await config.OnMethodStreamed3Blocking.Invoke(_input, connection);
-			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+			await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
 			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			await subscriber.PromiseToClose.WaitAsync(connection.FinishToken);
 		}),
@@ -182,7 +182,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 			});
 			var server_response = await config.OnMethodStreamed4Reverse.Invoke(_input, connection);
 			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
-			using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+			await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 			var channels_wrapper = new ProcessClientConfig.MethodStreamed4Reverse_ServerResponse.ChannelsWrapper
 			{
 				Read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, initial_items: []),
@@ -198,8 +198,8 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 			});
 			var server_response = await config.OnMethodStreamed5BiDir.Invoke(_input, connection);
 			await connection.WriteMessage((bw, _) => bw.WriteData(server_response.InitialAnswer));
-			using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
-			using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+			await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+			await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 			var subscriber = await server_response.PersistentSource.Subscribe(connection_write);
 			var channels_wrapper = new ProcessClientConfig.MethodStreamed5BiDir_ServerResponse.ChannelsWrapper
 			{
@@ -229,14 +229,14 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 	}, new() { ActDescription = $"ExampleRpcApi.Method3ExpectedException()", StartPingLoop = false, IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = client_cancel_token }, new() { TriesLimitKind = ERpcTriesLimitKind.BasedOnConnectorInit, TriesLimit = -1 });
 	public async Task MethodNested1(Func<RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont1>, Task> on_connected, CancellationToken client_cancel_token) => await this.ClientConnector.ConnectBlocking(EClientCommand.MethodNested1, async (connection) =>
 	{
-		using var nested_connection = connection.BeingNested($"MethodNested1=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
+		await using var nested_connection = connection.BeingNested($"MethodNested1=>Tests.ExampleRpcApi.NestedCont1", can_read: true, can_write: true, connection.OuterCancelToken);
 		var client = new RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont1>(nested_connection);
 		await on_connected.Invoke(client);
 		await client.WriteStop();
 	}, new() { ActDescription = $"ExampleRpcApi.MethodNested1()", StartPingLoop = true, IgnoreErrorsWhenServerNotPingable = null, ExtraCancelToken = client_cancel_token }, new() { TriesLimitKind = ERpcTriesLimitKind.Limited, TriesLimit = 1 });
 	public async Task MethodNested2(Func<RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont2>, Task> on_connected, CancellationToken client_cancel_token) => await this.ClientConnector.ConnectBlocking(EClientCommand.MethodNested2, async (connection) =>
 	{
-		using var nested_connection = connection.BeingNested($"MethodNested2=>Tests.ExampleRpcApi.NestedCont2", can_read: true, can_write: true, connection.OuterCancelToken);
+		await using var nested_connection = connection.BeingNested($"MethodNested2=>Tests.ExampleRpcApi.NestedCont2", can_read: true, can_write: true, connection.OuterCancelToken);
 		var client = new RpcStreamedBinding.Nested.Client<Tests.ExampleRpcApi.NestedCont2>(nested_connection);
 		await on_connected.Invoke(client);
 		await client.WriteStop();
@@ -247,7 +247,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 		{
 			bw.WriteData(input);
 		});
-		using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+		await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 		var read_initial_items = await RpcStreamedBinding.SplitChannels.ChannelInitialItems.Receive<int>(connection_read);
 		var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, read_initial_items);
 		mark_init_done.Invoke();
@@ -256,7 +256,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 	public void MethodStreamed2Deferred(Func<int, RpcStreamedBinding.SplitChannels.ChannelRead<int>, Task> on_connected, CancellationToken client_cancel_token) => this.ClientConnector.ConnectDeferred(EClientCommand.MethodStreamed2Deferred, async (connection, mark_init_done) =>
 	{
 		var server_result = await connection.ReadMessage((br, _) => br.ReadData<int>());
-		using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+		await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 		var read_initial_items = await RpcStreamedBinding.SplitChannels.ChannelInitialItems.Receive<int>(connection_read);
 		var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, read_initial_items);
 		mark_init_done.Invoke();
@@ -268,7 +268,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 		{
 			bw.WriteData(input);
 		});
-		using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+		await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 		var read_initial_items = await RpcStreamedBinding.SplitChannels.ChannelInitialItems.Receive<int>(connection_read);
 		var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, read_initial_items);
 		var client_result = await on_connected.Invoke(channel_read);
@@ -281,7 +281,7 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 			bw.WriteData(input);
 		});
 		var server_result = await connection.ReadMessage((br, _) => br.ReadData<int>());
-		using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+		await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
 		var channel_write = new RpcStreamedBinding.SplitChannels.ChannelWrite<int>(connection_write);
 		await on_connected.Invoke(server_result, channel_write);
 		await channel_write.SendStop();
@@ -293,8 +293,8 @@ partial class ExampleRpcApi : IRpcInstantiableContainer // For RPC
 			bw.WriteData(input);
 		});
 		var server_result = await connection.ReadMessage((br, _) => br.ReadData<int>());
-		using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
-		using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
+		await using var connection_write = connection.BeingNested($"write channel", can_read: false, can_write: true, connection.OuterCancelToken);
+		await using var connection_read = connection.BeingNested($"read channel", can_read: true, can_write: false, connection.OuterCancelToken);
 		var read_initial_items = await RpcStreamedBinding.SplitChannels.ChannelInitialItems.Receive<int>(connection_read);
 		var channel_read = new RpcStreamedBinding.SplitChannels.ChannelRead<int>(connection_read, read_initial_items);
 		var channel_write = new RpcStreamedBinding.SplitChannels.ChannelWrite<int>(connection_write);
